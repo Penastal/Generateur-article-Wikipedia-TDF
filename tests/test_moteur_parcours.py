@@ -169,10 +169,7 @@ class MoteurCommunTest(unittest.TestCase):
         fiche["depart"] = {"ville": "Paris", "page": "Paris"}
         fiche["arrivee"] = {"ville": "Lille", "page": "Lille"}
         phrase = moteur._phrase_routes_chapeau(fiche, 200, {"caracteristique.route": ""})
-        self.assertEqual(
-            phrase,
-            "Le départ réel est donné à [[Paris]] et l'arrivée réelle est jugée à [[Lille]].",
-        )
+        self.assertEqual(phrase, "Le tracé relie [[Paris]] à [[Lille]].")
         self.assertNotIn("distance", phrase)
 
     def test_le_chapeau_comporte_trois_phrases(self):
@@ -266,7 +263,8 @@ class MoteurCommunTest(unittest.TestCase):
         })
         phrase = moteur._phrase_routes_chapeau(fiche, 236, {"caracteristique.route": ""})
         self.assertTrue(phrase.startswith(
-            "Le départ réel est donné à [[Pierrefitte-sur-Seine]] et l'arrivée réelle est jugée "
+            "Le tracé relie [[Paris]] à [[Lille]], avec un départ réel donné "
+            "à [[Pierrefitte-sur-Seine]] et une arrivée jugée "
             "à [[Marcq-en-Barœul|l'Hippodrome Serge-Charles de Marcq-en-Barœul]]"
         ))
         self.assertIn(f"; sa distance est inférieure de 10{moteur.NBSP}%", phrase)

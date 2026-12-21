@@ -1698,21 +1698,42 @@ def _est_boucle(fiche: dict, points: list[Point] | None = None,
     return False
 
 
+def _precision_lieu_reel(extremite: dict | None, depart: bool) -> str:
+    reel = _lieu_reel_chapeau(extremite)
+    if not extremite or not reel or not reel.get("ville"):
+        return ""
+    if _norm_txt(reel["ville"]) == _norm_txt(extremite.get("ville")):
+        return ""
+    if depart:
+        return f"un départ réel donné {ville_avec(reel, 'a')}"
+    return f"une arrivée jugée {ville_avec(reel, 'a')}"
+
+
 def _clause_lieux_reels(fiche: dict, sujet: str = "le parcours") -> str:
-    dep = _lieu_reel_chapeau(fiche.get("depart"))
-    arr = _lieu_reel_chapeau(fiche.get("arrivee"))
+    dep_etape = fiche.get("depart")
+    arr_etape = fiche.get("arrivee")
+    dep = _lieu_reel_chapeau(dep_etape)
+    arr = _lieu_reel_chapeau(arr_etape)
     est_boucle = fiche.get("est_boucle")
     if est_boucle is None:
         est_boucle = _est_boucle(fiche)
     if est_boucle and dep and arr and dep.get("ville") and arr.get("ville"):
-        if _lieux_reels_identiques(fiche.get("depart"), fiche.get("arrivee")):
+        if _lieux_reels_identiques(dep_etape, arr_etape):
             return (f"{sujet} forme une boucle avec un départ et une arrivée réels "
                     f"{ville_avec(dep, 'a')}")
         return (f"{sujet} forme une boucle avec un départ réel {ville_avec(dep, 'a')} "
                 f"et une arrivée réelle {ville_avec(arr, 'a')}")
-    if dep and arr and dep.get("ville") and arr.get("ville"):
-        return (f"le départ réel est donné {ville_avec(dep, 'a')} "
-                f"et l'arrivée réelle est jugée {ville_avec(arr, 'a')}")
+    if not est_boucle and dep_etape and arr_etape and dep_etape.get("ville") and arr_etape.get("ville"):
+        texte = (f"le tracé relie {lien(dep_etape['ville'], dep_etape.get('page'))} "
+                 f"à {lien(arr_etape['ville'], arr_etape.get('page'))}")
+        precisions = [
+            _precision_lieu_reel(dep_etape, True),
+            _precision_lieu_reel(arr_etape, False),
+        ]
+        precisions = [precision for precision in precisions if precision]
+        if precisions:
+            texte += ", avec " + " et ".join(precisions)
+        return texte
     if dep and dep.get("ville"):
         return f"le départ réel est donné {ville_avec(dep, 'a')}"
     if arr and arr.get("ville"):
