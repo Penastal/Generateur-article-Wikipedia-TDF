@@ -67,25 +67,13 @@ def _marqueur(trace: Trace, km: float, nom: str, type_lieu: str, detail: str = "
     }
 
 
-def _selectionner_lieux_principaux(lieux: list[dict], distance_gpx: float | None = None) -> tuple[list[dict], str]:
+def _selectionner_lieux_principaux(lieux: list[dict]) -> tuple[list[dict], str]:
     selectionnes = [
-        lieu for lieu in lieux if lieu.get("intro") and not _est_nom_col(lieu)
+        lieu for lieu in lieux if lieu.get("carte") and not _est_nom_col(lieu)
     ]
     if selectionnes:
-        return selectionnes, "selection_lieu_intro"
-    candidats = sorted(
-        [lieu for lieu in lieux if not _est_nom_col(lieu) and lieu.get("km_gpx") is not None],
-        key=lambda lieu: float(lieu["km_gpx"]),
-    )
-    if distance_gpx is not None:
-        candidats = [
-            lieu for lieu in candidats
-            if 2 < float(lieu["km_gpx"]) < distance_gpx - 2
-        ]
-    if len(candidats) <= 8:
-        return candidats, "tous_les_lieux"
-    indices = [round(i * (len(candidats) - 1) / 7) for i in range(8)]
-    return [candidats[i] for i in indices], "echantillonnage_regulier"
+        return selectionnes, "selection_lieux_carte"
+    return [], "aucun_lieu_carte_coche"
 
 
 def _nom_extremite(fiche: dict, cle: str, defaut: str) -> str:
@@ -132,7 +120,7 @@ def construire_profil(points: list[Point], waypoints: list[dict], lieux: list[di
         _marqueur(trace, trace.longueur, _nom_extremite(fiche, "arrivee", "Arrivée"), "arrivee"),
     ]
     non_positionnes = []
-    lieux_principaux, methode_selection = _selectionner_lieux_principaux(lieux, trace.longueur)
+    lieux_principaux, methode_selection = _selectionner_lieux_principaux(lieux)
     for lieu in lieux_principaux:
         if lieu.get("km_gpx") is None:
             non_positionnes.append(_nom_lieu(lieu))

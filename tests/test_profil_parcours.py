@@ -38,11 +38,11 @@ class ProfilParcoursTest(unittest.TestCase):
         index_b = min(range(len(cum)), key=lambda i: abs(cum[i] - 40))
         lieux = [
             {
-                "km": 27, "ville": "A", "lieu_passage": "A", "intro": True,
+                "km": 27, "ville": "A", "lieu_passage": "A", "carte": True,
                 "lat": points[index_a].lat, "lon": points[index_a].lon,
             },
             {
-                "km": 38, "ville": "B", "lieu_passage": "B", "intro": True,
+                "km": 38, "ville": "B", "lieu_passage": "B", "carte": True,
                 "lat": points[index_b].lat, "lon": points[index_b].lon,
             },
         ]
@@ -113,6 +113,39 @@ class ProfilParcoursTest(unittest.TestCase):
         self.assertEqual(len(crochets), 2)
         self.assertTrue(all(crochet.attrib["stroke"] == "#C8C8C8" for crochet in crochets))
         self.assertNotIn("<circle", svg)
+
+    def test_deux_localites_proches_utilisent_un_decroche_plein(self):
+        profil = construire_profil(self._points(), [], [], self._fiche())
+        distance = profil["trace"].longueur
+        for fraction, nom in ((0.45, "Première localité"), (0.47, "Deuxième localité")):
+            profil["marqueurs"].append({
+                "km": distance * fraction,
+                "altitude": 100,
+                "nom": nom,
+                "type": "lieu",
+                "detail": "",
+            })
+        root = ET.fromstring(generer_svg(profil))
+        decroches = [
+            element for element in root.iter()
+            if element.attrib.get("class") == "decroche-etiquette"
+        ]
+        liaisons = [
+            element for element in root.iter()
+            if element.attrib.get("class") == "liaison-point"
+        ]
+        self.assertEqual(len(decroches), 1)
+        self.assertNotIn("stroke-dasharray", decroches[0].attrib)
+        self.assertEqual(decroches[0].attrib["d"].count("L"), 2)
+        self.assertTrue(any(
+            liaison.attrib.get("stroke-dasharray") == "4 4"
+            for liaison in liaisons
+        ))
+        longueurs = []
+        for liaison in liaisons:
+            morceaux = liaison.attrib["d"].split()
+            longueurs.append(abs(float(morceaux[3]) - float(morceaux[1])))
+        self.assertTrue(any(longueur >= 40 for longueur in longueurs))
 
     def test_le_bandeau_des_kilometres_est_compact_et_plus_lisible(self):
         profil = construire_profil(self._points(), [], [], self._fiche())
@@ -219,18 +252,22 @@ class ProfilParcoursTest(unittest.TestCase):
         finaux = [m for m in profil["marqueurs"] if abs(m["km"] - km_sommet) < 0.001]
         self.assertEqual({m["type"] for m in finaux}, {"col", "arrivee"})
 
-    def test_huit_lieux_sont_echantillonnes_si_aucun_n_est_coche(self):
+    def test_seuls_les_lieux_coches_pour_la_carte_sont_retenus(self):
         lieux = [
-            {"ville": f"Lieu {i}", "km_gpx": float(i * 10), "intro": False}
+            {
+                "ville": f"Lieu {i}", "km_gpx": float(i * 10),
+                "intro": True, "carte": i in (3, 7),
+            }
             for i in range(12)
         ]
         selection, methode = profil_module._selectionner_lieux_principaux(lieux)
-        self.assertEqual(methode, "echantillonnage_regulier")
-        self.assertEqual(len(selection), 8)
-        self.assertEqual(selection[0]["ville"], "Lieu 0")
-        self.assertEqual(selection[-1]["ville"], "Lieu 11")
-        selection_limitee, _ = profil_module._selectionner_lieux_principaux(lieux, 105)
-        self.assertTrue(all(2 < lieu["km_gpx"] < 103 for lieu in selection_limitee))
+        self.assertEqual(methode, "selection_lieux_carte")
+        self.assertEqual([lieu["ville"] for lieu in selection], ["Lieu 3", "Lieu 7"])
+        aucun, methode = profil_module._selectionner_lieux_principaux(
+            [dict(lieu, carte=False) for lieu in lieux]
+        )
+        self.assertEqual(methode, "aucun_lieu_carte_coche")
+        self.assertEqual(aucun, [])
 
     def test_le_nom_de_commune_est_privilegie_pour_un_lieu_principal(self):
         self.assertEqual(

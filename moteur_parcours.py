@@ -2853,8 +2853,9 @@ def geocoder_lieux(lieux: list[dict], cache_path=None, telechargeur=None,
 
 def get_tous_lieux_for_stage(df: pd.DataFrame, id_etape: str) -> list:
     """Lieux traversés et km officiels (feuille #3), dans l'ordre du parcours.
-    Chaque lieu contient aussi son article Wikipédia, son code INSEE et son indicateur d'intro.
-    Les doublons exacts sont retirés, pas les passages répétés à des km différents."""
+    Chaque lieu contient aussi son article Wikipédia, son code INSEE et ses indicateurs
+    de sélection pour l'introduction et la carte. Les doublons exacts sont retirés,
+    pas les passages répétés à des km différents."""
     id_etape = normalize_id(id_etape)
     subset = df[df["{{id.étape}}"] == id_etape]
     lieux, vus = [], set()
@@ -2874,6 +2875,7 @@ def get_tous_lieux_for_stage(df: pd.DataFrame, id_etape: str) -> list:
             "page": _get(r, "{{article.wikipédia.lieu.traversee}}") or commune,
             "wikicode": _get(r, "{{wikicode.lieu.passage}}"),
             "intro": _is_checked(_get(r, "{{selection.lieu.intro}}")),
+            "carte": _is_checked(_get(r, "{{selection.lieux.carte}}")),
             "code_insee": _get(r, "{{code.insee.commune}}"),
         })
     return sorted(lieux, key=lambda l: l["km"])

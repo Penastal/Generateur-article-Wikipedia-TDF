@@ -86,9 +86,9 @@ def _drapeau_col(x: float, y: float) -> str:
 def _etiquettes(marqueurs: list[dict], x_km, y_altitude, gauche: float, droite: float):
     occupations = []
     candidats = [(0, 0)]
-    candidats.extend((dx, 0) for dx in (30, -30, 60, -60, 90, -90))
+    candidats.extend((dx, 0) for dx in (42, -42, 84, -84, 126, -126))
     for dy in (-50, -100, -150, -200, -250):
-        candidats.extend((dx, dy) for dx in (0, 30, -30, 60, -60))
+        candidats.extend((dx, dy) for dx in (0, 42, -42, 84, -84))
     for marqueur in sorted(marqueurs, key=lambda item: item["km"]):
         if marqueur["type"] in ("depart", "arrivee"):
             continue
@@ -103,7 +103,8 @@ def _etiquettes(marqueurs: list[dict], x_km, y_altitude, gauche: float, droite: 
         meilleur_placement = None
         for dx, dy in candidats:
             label_x = min(max(x + dx, gauche + 18), droite - 18)
-            label_y = y_courbe - 18 + dy
+            deporte = abs(label_x - x) > 2
+            label_y = y_courbe - (60 if deporte else 18) + dy
             placement = {
                 "marqueur": marqueur,
                 "x": x,
@@ -232,14 +233,17 @@ def generer_svg_tour(profil: dict) -> str:
         couleur = "#D71920" if marqueur["type"] == "col" else "#777777"
         if abs(label_x - x) > 2:
             y_coude = label_y + 12
-            connecteur = (f"M{_coordonnees(label_x)} {_coordonnees(label_y + 4)} "
-                          f"L{_coordonnees(label_x)} {_coordonnees(y_coude)} "
-                          f"L{_coordonnees(x)} {_coordonnees(y_coude)} "
-                          f"L{_coordonnees(x)} {_coordonnees(y_courbe)}")
+            decroche = (f"M{_coordonnees(label_x)} {_coordonnees(label_y + 4)} "
+                        f"L{_coordonnees(label_x)} {_coordonnees(y_coude)} "
+                        f"L{_coordonnees(x)} {_coordonnees(y_coude)}")
+            svg.append(f'<path class="decroche-etiquette" d="{decroche}" fill="none" '
+                       f'stroke="{couleur}" stroke-width="1.2"/>')
+            liaison = (f"M{_coordonnees(x)} {_coordonnees(y_coude)} "
+                       f"L{_coordonnees(x)} {_coordonnees(y_courbe)}")
         else:
-            connecteur = (f"M{_coordonnees(x)} {_coordonnees(label_y + 4)} "
-                          f"L{_coordonnees(x)} {_coordonnees(y_courbe)}")
-        svg.append(f'<path d="{connecteur}" fill="none" stroke="{couleur}" '
+            liaison = (f"M{_coordonnees(x)} {_coordonnees(label_y + 4)} "
+                       f"L{_coordonnees(x)} {_coordonnees(y_courbe)}")
+        svg.append(f'<path class="liaison-point" d="{liaison}" fill="none" stroke="{couleur}" '
                    'stroke-width="1.2" stroke-dasharray="4 4"/>')
         if marqueur["type"] == "col":
             svg.append(_drapeau_col(x, label_y + 4))

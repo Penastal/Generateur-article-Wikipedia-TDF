@@ -740,11 +740,14 @@ class MoteurCommunTest(unittest.TestCase):
             "{{nom.commune}}": ["Boucle", "Boucle", "Boucle"],
             "{{article.wikipédia.lieu.traversee}}": ["Boucle", "Boucle", "Boucle"],
             "{{selection.lieu.intro}}": ["", "", ""],
+            "{{selection.lieux.carte}}": ["TRUE", "", "FALSE"],
             "{{code.insee.commune}}": ["12345", "12345", "12345"],
         }
         lieux = moteur.get_tous_lieux_for_stage(pd.DataFrame(colonnes), "0602")
         self.assertEqual([lieu["km"] for lieu in lieux], [20, 80])
         self.assertEqual(lieux[0]["code_insee"], "12345")
+        self.assertTrue(lieux[0]["carte"])
+        self.assertFalse(lieux[1]["carte"])
 
     @staticmethod
     def _fiche():
