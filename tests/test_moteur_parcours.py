@@ -193,6 +193,26 @@ class MoteurCommunTest(unittest.TestCase):
         self.assertIn(f"Sa distance est inférieure de 10{moteur.NBSP}%", texte)
         self.assertNotIn("pavé", texte)
         self.assertNotIn("Hors Catégorie", texte)
+        self.assertNotIn("dénivelé positif total", texte)
+
+    def test_le_chapeau_indique_le_denivele_positif_total_sans_ajouter_de_phrase(self):
+        analyse = mock.Mock(grandes_ascensions=[], cols=[], denivele_pos_m=1234)
+        texte = moteur.chapeau_parcours(
+            self._fiche(),
+            236,
+            typologie="Étape de plaine",
+            fragments={"caracteristique.profil": "un parcours globalement plat"},
+            analyse=analyse,
+            montees=[],
+            base={},
+            texte_decoupage="Le parcours forme un ensemble homogène.",
+        )
+        self.assertIn(
+            f"sans difficulté majeure, pour un dénivelé positif total d’environ "
+            f"1{moteur.NBSP}250{moteur.NBSP}mètres.",
+            texte,
+        )
+        self.assertEqual(texte.count("."), 3)
 
     def test_la_reference_gallica_est_extraite_et_ajoutee_au_chapeau(self):
         row = pd.Series({

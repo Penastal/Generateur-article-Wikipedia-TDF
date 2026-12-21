@@ -1928,6 +1928,14 @@ def _difficultes_chapeau(analyse: Analyse | None, montees: list[Col] | None,
     return "avec " + " et ".join(morceaux)
 
 
+def _denivele_total_chapeau(analyse: Analyse | None) -> str:
+    valeur = getattr(analyse, "denivele_pos_m", None) if analyse is not None else None
+    if not isinstance(valeur, (int, float)) or not math.isfinite(valeur) or valeur < 0:
+        return ""
+    return (f", pour un dénivelé positif total d’environ "
+            f"{fr(arrondi_denivele(valeur), 0)}{NBSP}mètres")
+
+
 def _libelle_type_distance(type_groupe: str | None) -> str:
     return {
         "Étape de plaine": "étapes de plaine",
@@ -2122,7 +2130,8 @@ def chapeau_parcours(fiche: dict, longueur: float, typologie: str | None = None,
     type_texte = _type_chapeau(typologie)
     sujet = "Cette étape" + (f" {type_texte}" if type_texte else "")
     phrase1 = (f"{sujet} présente {_profil_chapeau(fragments)} "
-               f"{_difficultes_chapeau(analyse, montees, fragments, base)}.")
+               f"{_difficultes_chapeau(analyse, montees, fragments, base)}"
+               f"{_denivele_total_chapeau(analyse)}.")
     phrase2 = _phrase_routes_chapeau(fiche, longueur, fragments)
     if texte_decoupage is None:
         texte_decoupage = "Le découpage en sous-sections nécessite l'analyse du tracé GPX."
