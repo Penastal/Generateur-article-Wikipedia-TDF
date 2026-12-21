@@ -7,6 +7,8 @@ Outils Python destinés à générer le wikicode des articles consacrés aux ét
 - `moteur_parcours.py` : moteur commun de lecture de la base, d’analyse GPX et de génération du parcours.
 - `generateur_wikicode_etape.py` : génère le début complet d’un article, y compris la section « Parcours de l’étape ».
 - `generateur_parcours_etape.py` : génère uniquement la section « Parcours de l’étape » et affiche les valeurs calculées à reporter dans la base.
+- `profil_parcours.py` : construit les marqueurs et le SVG d’un profil à partir des kilométrages GPX.
+- `generateur_profil_etape.py` : lanceur interactif du prototype de profil SVG.
 
 ## Utilisation
 
@@ -44,6 +46,14 @@ Une difficulté est localisée seulement si la distance géographique et l’éc
 Ces comparaisons utilisent le centre de la commune, pas ses limites administratives. Un lieu historique mal orthographié, un lieu-dit sans coordonnées ou une commune homonyme trop éloignée peut donc rester sans ancre. C’est volontaire : le repli est préférable à une localisation fausse.
 
 Dans `sorties/Diagnostic_<étape>.json`, les clés `geocodage` et `recalage` permettent de contrôler le résultat. `ancres_retenues` donne les km GPX et officiels, la distance au tracé, la confiance et le résidu d’interpolation ; `ancres_ecartees`, `lieux_non_geocodes`, `lieux_sans_candidat` et `lieux_sans_ancre` expliquent les replis. Le terminal affiche également un résumé du nombre d’ancres et des deux distances.
+
+## Profils de parcours SVG — prototype
+
+Lancer `python generateur_profil_etape.py 0602`, ou démarrer `python generateur_profil_etape.py` puis saisir l’identifiant. Le script produit `sorties/Profil_0602.svg`, lisible dans un navigateur ou intégrable à Wikipédia, et `sorties/Profil_0602.json` pour contrôler les marqueurs. Aucune bibliothèque graphique supplémentaire n’est requise.
+
+Dans ce prototype, **toutes les positions et tous les kilométrages affichés proviennent du GPX**, sans conversion vers le kilométrage officiel. Les lieux cochés dans `{{selection.lieu.intro}}` sont associés géographiquement à la trace, puis affichés à leur km GPX ; le départ et l’arrivée sont ajoutés automatiquement. Si aucun lieu n’est coché, **8 lieux de la BDD régulièrement espacés** sont choisis en excluant les extrémités à moins de 2 km, et la clé `methode_selection_lieux` du JSON vaut `echantillonnage_regulier`. Les noms commençant par `Col`, `Côte`, `Mont`, `Pic` ou `Sommet` dans `{{lieu.passage}}` ou `{{nom.commune}}` sont recherchés dans un rayon de 4 km GPX et de 8 km autour des sommets détectés. Un sommet sans nom BDD est étiqueté « Sommet non nommé » plutôt que de recevoir un nom inventé.
+
+Le JSON indique la distance GPX, le D+, chaque marqueur avec son km et son altitude, les lieux principaux non positionnés et les cols non associés. Les départements, catégories officielles et drapeaux personnalisés seront traités dans une itération ultérieure. Comme pour le texte, le premier géocodage nécessite Internet ; les réponses sont ensuite mises en cache.
 
 ## Chapeau en trois phrases
 

@@ -2870,7 +2870,9 @@ def get_tous_lieux_for_stage(df: pd.DataFrame, id_etape: str) -> list:
         lieux.append({
             "km": km,
             "ville": commune,
+            "lieu_passage": _get(r, "{{lieu.passage}}"),
             "page": _get(r, "{{article.wikipédia.lieu.traversee}}") or commune,
+            "wikicode": _get(r, "{{wikicode.lieu.passage}}"),
             "intro": _is_checked(_get(r, "{{selection.lieu.intro}}")),
             "code_insee": _get(r, "{{code.insee.commune}}"),
         })

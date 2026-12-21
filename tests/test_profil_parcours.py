@@ -1,0 +1,156 @@
+import tempfile
+import unittest
+import xml.etree.ElementTree as ET
+from pathlib import Path
+from unittest import mock
+
+import moteur_parcours as moteur
+import profil_parcours as profil_module
+from profil_parcours import construire_profil, generer_fichier_profil, generer_svg
+
+
+class ProfilParcoursTest(unittest.TestCase):
+    @staticmethod
+    def _points(nb=101):
+        return [moteur.Point(45, 6 + i * 0.01, 100) for i in range(nb)]
+
+    @staticmethod
+    def _cum(points):
+        cum = [0.0]
+        for i in range(1, len(points)):
+            cum.append(cum[-1] + moteur.haversine_km(points[i - 1], points[i]))
+        return cum
+
+    @staticmethod
+    def _fiche():
+        return {
+            "id_etape": "TEST",
+            "longueur_officielle_km": 100,
+            "depart": {"ville": "Ville départ"},
+            "arrivee": {"ville": "Ville arrivée"},
+        }
+
+    def test_les_marqueurs_utilisent_les_km_gpx_pas_les_km_officiels(self):
+        points = self._points()
+        cum = self._cum(points)
+        index_a = min(range(len(cum)), key=lambda i: abs(cum[i] - 25))
+        index_b = min(range(len(cum)), key=lambda i: abs(cum[i] - 40))
+        lieux = [
+            {
+                "km": 27, "ville": "A", "lieu_passage": "A", "intro": True,
+                "lat": points[index_a].lat, "lon": points[index_a].lon,
+            },
+            {
+                "km": 38, "ville": "B", "lieu_passage": "B", "intro": True,
+                "lat": points[index_b].lat, "lon": points[index_b].lon,
+            },
+        ]
+        profil = construire_profil(points, [], lieux, self._fiche())
+        marqueurs = {marqueur["nom"]: marqueur for marqueur in profil["marqueurs"]}
+        self.assertAlmostEqual(marqueurs["A"]["km"], cum[index_a])
+        self.assertAlmostEqual(marqueurs["B"]["km"], cum[index_b])
+        self.assertNotEqual(marqueurs["A"]["km"], 27)
+        self.assertNotEqual(marqueurs["B"]["km"], 38)
+        self.assertEqual(profil["diagnostic"]["kilometrage"], "GPX")
+
+        svg = generer_svg(profil)
+        ET.fromstring(svg)
+        self.assertIn("Kilomètres calculés depuis le GPX", svg)
+        self.assertIn(f"km {moteur.fr(cum[index_a])}", svg)
+        self.assertIn(f"km {moteur.fr(cum[index_b])}", svg)
+
+    def test_un_nom_de_col_de_la_bdd_est_associe_au_sommet_gpx(self):
+        points = self._points()
+        cum = self._cum(points)
+        index = min(range(len(cum)), key=lambda i: abs(cum[i] - 40))
+        km_sommet = cum[index]
+        col = moteur.Col(
+            None, km_sommet - 1, km_sommet, 1, 100, 5, 6, 100, 200,
+            lat_sommet=points[index].lat, lon_sommet=points[index].lon,
+            km_sommet_gpx=km_sommet,
+        )
+        lieux = [{
+            "km": 38, "ville": "Col du Test", "lieu_passage": "Le Test",
+            "intro": False, "lat": points[index].lat, "lon": points[index].lon,
+        }]
+        with mock.patch.object(profil_module, "detecter_montees", return_value=[col]):
+            profil = construire_profil(points, [], lieux, self._fiche())
+        marqueurs_col = [m for m in profil["marqueurs"] if m["type"] == "col"]
+        self.assertEqual(len(marqueurs_col), 1)
+        self.assertEqual(marqueurs_col[0]["nom"], "Col du Test")
+        self.assertAlmostEqual(marqueurs_col[0]["km"], km_sommet)
+        self.assertEqual(profil["diagnostic"]["cols_sans_nom_bdd"], [])
+        self.assertEqual(profil["diagnostic"]["cols_bdd_non_associes"], [])
+
+    def test_une_arrivee_au_sommet_conserve_le_col_et_l_arrivee(self):
+        points = self._points()
+        cum = self._cum(points)
+        km_sommet = cum[-1]
+        col = moteur.Col(
+            None, km_sommet - 1, km_sommet, 1, 100, 5, 6, 100, 200,
+            lat_sommet=points[-1].lat, lon_sommet=points[-1].lon,
+            km_sommet_gpx=km_sommet,
+        )
+        with mock.patch.object(profil_module, "detecter_montees", return_value=[col]):
+            profil = construire_profil(points, [], [], self._fiche())
+        finaux = [m for m in profil["marqueurs"] if abs(m["km"] - km_sommet) < 0.001]
+        self.assertEqual({m["type"] for m in finaux}, {"col", "arrivee"})
+
+    def test_huit_lieux_sont_echantillonnes_si_aucun_n_est_coche(self):
+        lieux = [
+            {"ville": f"Lieu {i}", "km_gpx": float(i * 10), "intro": False}
+            for i in range(12)
+        ]
+        selection, methode = profil_module._selectionner_lieux_principaux(lieux)
+        self.assertEqual(methode, "echantillonnage_regulier")
+        self.assertEqual(len(selection), 8)
+        self.assertEqual(selection[0]["ville"], "Lieu 0")
+        self.assertEqual(selection[-1]["ville"], "Lieu 11")
+        selection_limitee, _ = profil_module._selectionner_lieux_principaux(lieux, 105)
+        self.assertTrue(all(2 < lieu["km_gpx"] < 103 for lieu in selection_limitee))
+
+    def test_le_nom_de_commune_est_privilegie_pour_un_lieu_principal(self):
+        self.assertEqual(
+            profil_module._nom_lieu({"ville": "Éleu-dit-Leauwette", "lieu_passage": "Éleu"}),
+            "Éleu-dit-Leauwette",
+        )
+
+    def test_un_nom_d_arrivee_long_utilise_sa_page_bdd(self):
+        fiche = self._fiche()
+        fiche["arrivee"] = {
+            "ville": "Lille",
+            "lieu_reel": {
+                "ville": "l'Hippodrome Serge-Charles de Marcq-en-Barœul",
+                "page": "Marcq-en-Barœul",
+            },
+        }
+        self.assertEqual(
+            profil_module._nom_extremite(fiche, "arrivee", "Arrivée"),
+            "Marcq-en-Barœul",
+        )
+
+    def test_le_fichier_svg_est_genere_sans_geocodage_reseau(self):
+        points = self._points(11)
+        with tempfile.TemporaryDirectory() as dossier:
+            gpx = Path(dossier) / "trace.gpx"
+            sortie = Path(dossier) / "profil.svg"
+            corps = "\n".join(
+                f'<trkpt lat="{point.lat}" lon="{point.lon}"><ele>{point.ele}</ele></trkpt>'
+                for point in points
+            )
+            gpx.write_text(
+                '<gpx xmlns="http://www.topografix.com/GPX/1/1"><trk><trkseg>'
+                + corps + '</trkseg></trk></gpx>',
+                encoding="utf-8",
+            )
+            diagnostic = generer_fichier_profil(
+                gpx, self._fiche(), sortie, geocodage=False,
+            )
+            self.assertTrue(sortie.is_file())
+            ET.fromstring(sortie.read_text(encoding="utf-8"))
+        self.assertEqual(diagnostic["kilometrage"], "GPX")
+        self.assertGreater(diagnostic["distance_gpx_km"], 0)
+
+
+if __name__ == "__main__":
+    unittest.main()
