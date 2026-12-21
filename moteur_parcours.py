@@ -1629,13 +1629,24 @@ def _difficultes_chapeau(analyse: Analyse | None, montees: list[Col] | None,
     return "avec " + " et ".join(morceaux)
 
 
+def _libelle_type_distance(type_groupe: str | None) -> str:
+    return {
+        "Étape de plaine": "étapes de plaine",
+        "Étape vallonnée": "étapes vallonnées",
+        "Étape de moyenne montagne": "étapes de moyenne montagne",
+        "Étape de montagne": "étapes de montagne",
+        "clm": "contre-la-montre",
+    }.get(type_groupe, "étapes de type similaire")
+
+
 def _comparaison_distance_chapeau(fiche: dict, longueur: float) -> str | None:
     moyenne = fiche.get("longueur_moyenne_editions_precedentes_km")
-    if not moyenne or not longueur:
+    if not fiche.get("distance_comparaison_complete", False) or not moyenne or not longueur:
         return None
     rapport = longueur / moyenne
     ecart = abs(rapport - 1) * 100
-    reference = (f"la moyenne des étapes des éditions précédentes "
+    type_texte = _libelle_type_distance(fiche.get("distance_comparaison_type"))
+    reference = (f"la moyenne des {type_texte} des cinq éditions précédentes "
                  f"({fr(round(moyenne), 0)}{NBSP}km)")
     if rapport < 1 - DISTANCE_ECART:
         comparaison = f"inférieure de {fr(ecart, 0)}{NBSP}% à {reference}"
@@ -2180,11 +2191,53 @@ def _lien_vers_page_libelle(wikicode: str):
     return m.group(1).strip(), (m.group(2) or m.group(1)).strip()
 
 
-def _moyenne_distance_editions_precedentes(df_etapes: pd.DataFrame, annee: int):
+def _type_distance_similarite(type_etape: str | None) -> str | None:
+    canonique = type_canonique(type_etape)
+    if canonique and canonique.startswith("Étape de contre-la-montre"):
+        return "clm"
+    return canonique
+
+
+def _statistiques_distance_similarites(df_etapes: pd.DataFrame, annee: int,
+                                       type_etape: str | None) -> dict:
     distances = pd.to_numeric(df_etapes["{{distance.etape}}"], errors="coerce")
     editions = pd.to_numeric(df_etapes["Edition"], errors="coerce")
-    d = distances[(editions < annee) & (distances > 0)]
-    return round(float(d.mean())) if len(d) else None
+    if "{{type.etape}}" in df_etapes.columns:
+        types = df_etapes["{{type.etape}}"].apply(_type_distance_similarite)
+    else:
+        types = pd.Series(None, index=df_etapes.index, dtype=object)
+    groupe = _type_distance_similarite(type_etape)
+    annees = sorted(
+        {int(valeur) for valeur in editions.dropna().unique() if valeur < annee},
+        reverse=True,
+    )[:5]
+    resultat = {
+        "longueur_moyenne_editions_precedentes_km": None,
+        "distance_comparaison_type": groupe,
+        "distance_comparaison_editions": annees,
+        "distance_comparaison_editions_manquantes": [],
+        "distance_comparaison_nb_etapes": 0,
+        "distance_comparaison_complete": False,
+    }
+    if not groupe or len(annees) < 5:
+        return resultat
+
+    masque_total = pd.Series(False, index=df_etapes.index)
+    for annee_precedente in annees:
+        masque = ((editions == annee_precedente) & (types == groupe) & (distances > 0))
+        if not masque.any():
+            resultat["distance_comparaison_editions_manquantes"].append(annee_precedente)
+        masque_total |= masque
+    if resultat["distance_comparaison_editions_manquantes"]:
+        return resultat
+
+    selection = distances[masque_total]
+    resultat.update({
+        "longueur_moyenne_editions_precedentes_km": round(float(selection.mean())),
+        "distance_comparaison_nb_etapes": int(selection.count()),
+        "distance_comparaison_complete": True,
+    })
+    return resultat
 
 
 def lire_valeurs_base(row) -> dict:
@@ -2251,7 +2304,7 @@ def construire_fiche(row, df_etapes: pd.DataFrame, df_lieux: pd.DataFrame, id_et
         "depart": extremite(True),
         "arrivee": extremite(False),
         "longueur_officielle_km": distance,
-        "longueur_moyenne_editions_precedentes_km": _moyenne_distance_editions_precedentes(df_etapes, annee),
+        **_statistiques_distance_similarites(df_etapes, annee, _get(row, "{{type.etape}}")),
         "lieux": get_tous_lieux_for_stage(df_lieux, id_etape),
     }
 

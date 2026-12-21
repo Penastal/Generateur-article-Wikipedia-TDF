@@ -30,7 +30,7 @@ Un écart de distance supérieur à 2 km et à 5 % entre le GPX et la BDD ajoute
 ## Chapeau en trois phrases
 
 1. La première phrase indique le type, le profil et les difficultés. Les valeurs de la BDD sont prioritaires ; à défaut, les côtes et grandes ascensions sont comptées à partir du GPX.
-2. La deuxième phrase décrit les routes si `{{caracteristique.route}}` est renseignée et signale un parcours inédit le cas échéant. Sans ces informations, elle utilise la comparaison de distance ou le trajet entre les villes. Aucun pavé ou catégorie de col n’est inventé : les catégories « Hors Catégorie » nécessiteront une donnée BDD dédiée.
+2. La deuxième phrase décrit les routes si `{{caracteristique.route}}` est renseignée et signale un parcours inédit le cas échéant. À défaut, elle peut comparer la distance avec les étapes du même type sur les cinq éditions précédentes présentes dans la BDD. Les CLM individuels et par équipes sont regroupés. La comparaison n’apparaît que si **chacune** de ces cinq éditions contient au moins une étape du même type avec une distance valide ; sinon, le trajet entre les villes est utilisé. Aucun type manquant n’est assimilé à une catégorie et aucun pavé ou catégorie de col n’est inventé.
 3. La troisième phrase annonce le nombre de parties et leurs bornes géographiques. Si le relief est homogène, elle explique qu’aucun découpage n’est nécessaire ; sans GPX, elle signale que le découpage ne peut pas être calculé.
 
 ## Tests

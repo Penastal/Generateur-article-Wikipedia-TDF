@@ -98,15 +98,84 @@ class MoteurCommunTest(unittest.TestCase):
             "depart": None,
             "arrivee": None,
             "longueur_moyenne_editions_precedentes_km": 262,
+            "distance_comparaison_complete": True,
+            "distance_comparaison_type": "Étape de plaine",
         }, 236)
         self.assertIn(f"inférieure de 10{moteur.NBSP}%", texte)
-        self.assertIn("la moyenne des étapes des éditions précédentes", texte)
+        self.assertIn("la moyenne des étapes de plaine des cinq éditions précédentes", texte)
         self.assertIn(f"262{moteur.NBSP}km", texte)
         self.assertNotIn("moyennes connues", texte)
+
+    def test_la_distance_compare_les_types_similaires_sur_cinq_editions(self):
+        lignes = []
+        for annee in range(2015, 2021):
+            lignes.append({
+                "Edition": str(annee),
+                "{{type.etape}}": "Étape de plaine",
+                "{{distance.etape}}": str(100 + (annee - 2015) * 10),
+            })
+            lignes.append({
+                "Edition": str(annee),
+                "{{type.etape}}": "Étape de montagne",
+                "{{distance.etape}}": "300",
+            })
+            if annee < 2020:
+                type_clm = ("Étape de contre-la-montre individuel" if annee % 2
+                            else "Étape de contre-la-montre par équipes")
+                lignes.append({
+                    "Edition": str(annee),
+                    "{{type.etape}}": type_clm,
+                    "{{distance.etape}}": str(60 + (annee - 2015) * 5),
+                })
+        lignes.append({
+            "Edition": "2014",
+            "{{type.etape}}": "Étape de plaine",
+            "{{distance.etape}}": "999",
+        })
+        etapes = pd.DataFrame(lignes)
+
+        plaine = moteur._statistiques_distance_similarites(etapes, 2020, "Étape de plaine")
+        self.assertTrue(plaine["distance_comparaison_complete"])
+        self.assertEqual(plaine["longueur_moyenne_editions_precedentes_km"], 120)
+        self.assertEqual(plaine["distance_comparaison_nb_etapes"], 5)
+        self.assertEqual(plaine["distance_comparaison_editions"], [2019, 2018, 2017, 2016, 2015])
+        self.assertEqual(plaine["distance_comparaison_editions_manquantes"], [])
+
+        clm = moteur._statistiques_distance_similarites(
+            etapes, 2020, "Étape de contre-la-montre par équipes",
+        )
+        self.assertTrue(clm["distance_comparaison_complete"])
+        self.assertEqual(clm["distance_comparaison_type"], "clm")
+        self.assertEqual(clm["longueur_moyenne_editions_precedentes_km"], 70)
+        self.assertEqual(clm["distance_comparaison_nb_etapes"], 5)
+
+    def test_la_distance_est_omise_si_une_edition_manque_le_type(self):
+        lignes = []
+        for annee in range(2015, 2020):
+            lignes.append({
+                "Edition": str(annee),
+                "{{type.etape}}": "Étape de plaine" if annee != 2017 else "",
+                "{{distance.etape}}": "200",
+            })
+        etapes = pd.DataFrame(lignes)
+        statistiques = moteur._statistiques_distance_similarites(etapes, 2020, "Étape de plaine")
+        self.assertFalse(statistiques["distance_comparaison_complete"])
+        self.assertIsNone(statistiques["longueur_moyenne_editions_precedentes_km"])
+        self.assertEqual(statistiques["distance_comparaison_editions_manquantes"], [2017])
+
+        fiche = self._fiche()
+        fiche.update(statistiques)
+        fiche["depart"] = {"ville": "Paris", "page": "Paris"}
+        fiche["arrivee"] = {"ville": "Lille", "page": "Lille"}
+        phrase = moteur._phrase_routes_chapeau(fiche, 200, {"caracteristique.route": ""})
+        self.assertEqual(phrase, "Le tracé relie [[Paris]] à [[Lille]].")
+        self.assertNotIn("distance", phrase)
 
     def test_le_chapeau_comporte_trois_phrases(self):
         fiche = self._fiche()
         fiche["longueur_moyenne_editions_precedentes_km"] = 262
+        fiche["distance_comparaison_complete"] = True
+        fiche["distance_comparaison_type"] = "Étape de plaine"
         texte = moteur.chapeau_parcours(
             fiche,
             236,
