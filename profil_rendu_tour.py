@@ -13,7 +13,9 @@ from moteur_parcours import Trace, fr
 JAUNE_TDF = "#FFC61E"
 PIXELS_PAR_100M = 25
 GRADUATION_ALTITUDE_M = 100
-POLICE = "Univers Condensed, Arial, Helvetica, sans-serif"
+POLICE = "Helvetica, Arial, sans-serif"
+HAUTEUR_BANDEAU_KM = 42
+TAILLE_KM = 14
 DOSSIER_ICONES = Path(__file__).resolve().parent / "icones"
 
 
@@ -30,7 +32,7 @@ def calculer_mise_en_page(altitudes: list[float]) -> dict:
         "y_min": y_min,
         "y_max": y_max,
         "bas": bas,
-        "hauteur": bas + 150,
+        "hauteur": bas + 130,
         "pas_altitude": GRADUATION_ALTITUDE_M,
         "pixels_par_100m": PIXELS_PAR_100M,
     }
@@ -157,7 +159,7 @@ def generer_svg_tour(profil: dict) -> str:
         if decalage:
             bas += decalage
             etiquettes = list(_etiquettes(marqueurs, x_km, y_altitude, gauche, droite))
-    hauteur = math.ceil(bas + 150)
+    hauteur = math.ceil(bas + 130)
 
     indices = list(range(0, len(trace.points), max(1, len(trace.points) // 1200)))
     if indices[-1] != len(trace.points) - 1:
@@ -175,6 +177,12 @@ def generer_svg_tour(profil: dict) -> str:
         f'<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" '
         f'width="{largeur}" height="{hauteur}" viewBox="0 0 {largeur} {hauteur}">',
         '<rect width="100%" height="100%" fill="white"/>',
+        f'<path id="crochet-gauche" d="M{_coordonnees(gauche + 20)} 6 '
+        f'H{_coordonnees(gauche - 6)} V{_coordonnees(hauteur - 6)} '
+        f'H{_coordonnees(gauche + 20)}" fill="none" stroke="#C8C8C8" stroke-width="2"/>',
+        f'<path id="crochet-droit" d="M{_coordonnees(droite - 20)} 6 '
+        f'H{_coordonnees(droite + 6)} V{_coordonnees(hauteur - 6)} '
+        f'H{_coordonnees(droite - 20)}" fill="none" stroke="#C8C8C8" stroke-width="2"/>',
         f'<g font-family="{POLICE}">',
         f'<path d="{aire}" fill="{JAUNE_TDF}" stroke="none"/>',
     ]
@@ -228,27 +236,28 @@ def generer_svg_tour(profil: dict) -> str:
         if marqueur["type"] == "col":
             svg.append(_drapeau_col(x, label_y + 4))
         svg.append(f'<g transform="translate({_coordonnees(label_x)} {_coordonnees(label_y)}) rotate(-90)">')
-        svg.append(_texte(0, 0, etiquette["altitude"], 12, poids=700))
-        svg.append(_texte(etiquette["offset_nom"], 0, etiquette["nom"], 13, poids=700))
+        svg.append(_texte(0, 0, etiquette["altitude"], 12, poids=400))
+        svg.append(_texte(etiquette["offset_nom"], 0, etiquette["nom"], 13, poids=400))
         if marqueur["detail"]:
             svg.append(_texte(0, 18, marqueur["detail"], 11, fill="#D71920"))
         svg.append('</g>')
 
-    svg.append(f'<rect x="{gauche}" y="{bas}" width="{droite - gauche}" height="55" fill="#111111"/>')
+    svg.append(f'<rect x="{gauche}" y="{bas}" width="{droite - gauche}" '
+               f'height="{HAUTEUR_BANDEAU_KM}" fill="#111111"/>')
     derniers_x = [-math.inf, -math.inf]
     for index, marqueur in enumerate(sorted(marqueurs, key=lambda item: item["km"])):
         if marqueur["type"] in ("depart", "arrivee"):
             continue
         x = x_km(marqueur["km"])
-        rangee = 0 if x - derniers_x[0] >= 48 else 1
-        if x - derniers_x[rangee] < 48:
+        rangee = 0 if x - derniers_x[0] >= 56 else 1
+        if x - derniers_x[rangee] < 56:
             rangee = index % 2
         derniers_x[rangee] = x
-        svg.append(_texte(x, bas + 20 + rangee * 22, fr(marqueur["km"]), 12,
+        svg.append(_texte(x, bas + 16 + rangee * 18, fr(marqueur["km"]), TAILLE_KM,
                           fill=JAUNE_TDF, poids=700, ancrage="middle"))
-    svg.append(_texte(gauche, bas + 125, "0", 16, poids=700))
-    svg.append(_texte(droite, bas + 125, f"{fr(distance)} km", 18, poids=700, ancrage="end"))
-    svg.append(_texte((gauche + droite) / 2, bas + 125, "Kilomètres calculés depuis le GPX",
+    svg.append(_texte(gauche, bas + 105, "0", 18, poids=700))
+    svg.append(_texte(droite, bas + 105, f"{fr(distance)} km", 20, poids=700, ancrage="end"))
+    svg.append(_texte((gauche + droite) / 2, bas + 105, "Kilomètres calculés depuis le GPX",
                       12, fill="#777777", ancrage="middle"))
     svg.extend(['</g>', '</svg>'])
     return "\n".join(svg)

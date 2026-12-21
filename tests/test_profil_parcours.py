@@ -80,8 +80,17 @@ class ProfilParcoursTest(unittest.TestCase):
             "".join(groupe.itertext()) for groupe in groupes_verticaux
         )
         images = [element for element in root.iter() if element.tag.endswith("image")]
+        textes = [element for element in root.iter() if element.tag.endswith("text")]
+        textes_par_contenu = {}
+        for texte in textes:
+            textes_par_contenu.setdefault("".join(texte.itertext()), []).append(texte)
+        crochets = [
+            element for element in root.iter()
+            if element.attrib.get("id") in {"crochet-gauche", "crochet-droit"}
+        ]
         self.assertIn("#FFC61E", svg)
-        self.assertIn("Univers Condensed", svg)
+        self.assertIn('font-family="Helvetica, Arial, sans-serif"', svg)
+        self.assertNotIn("Univers Condensed", svg)
         self.assertNotIn("Eurostyle", svg)
         self.assertIn("VILLE DÉPART", svg)
         self.assertIn("VILLE ARRIVÉE", svg)
@@ -90,11 +99,48 @@ class ProfilParcoursTest(unittest.TestCase):
         self.assertIn("VILLE ÉTAPE", texte_vertical)
         self.assertNotIn("VILLE DÉPART", texte_vertical)
         self.assertNotIn("VILLE ARRIVÉE", texte_vertical)
+        self.assertEqual(textes_par_contenu["VILLE DÉPART"][0].attrib["font-weight"], "700")
+        self.assertEqual(textes_par_contenu["VILLE ARRIVÉE"][0].attrib["font-weight"], "700")
+        self.assertEqual(textes_par_contenu["VILLE ÉTAPE"][0].attrib["font-weight"], "400")
+        self.assertTrue(all(
+            texte.attrib["font-weight"] == "400"
+            for texte in textes_par_contenu["100 m"]
+        ))
         self.assertEqual(len(images), 2)
         for image in images:
             href = image.attrib["{http://www.w3.org/1999/xlink}href"]
             self.assertTrue(href.startswith("data:image/png;base64,"))
+        self.assertEqual(len(crochets), 2)
+        self.assertTrue(all(crochet.attrib["stroke"] == "#C8C8C8" for crochet in crochets))
         self.assertNotIn("<circle", svg)
+
+    def test_le_bandeau_des_kilometres_est_compact_et_plus_lisible(self):
+        profil = construire_profil(self._points(), [], [], self._fiche())
+        km_lieu = profil["trace"].longueur / 2
+        profil["marqueurs"].insert(1, {
+            "km": km_lieu,
+            "altitude": 100,
+            "nom": "Ville étape",
+            "type": "lieu",
+            "detail": "",
+        })
+        root = ET.fromstring(generer_svg(profil))
+        bandeau = next(
+            element for element in root.iter()
+            if element.tag.endswith("rect") and element.attrib.get("fill") == "#111111"
+        )
+        textes = [element for element in root.iter() if element.tag.endswith("text")]
+        kilometrage = next(
+            texte for texte in textes
+            if "".join(texte.itertext()) == moteur.fr(km_lieu)
+        )
+        distance = next(
+            texte for texte in textes
+            if "".join(texte.itertext()) == f"{moteur.fr(profil['trace'].longueur)} km"
+        )
+        self.assertEqual(bandeau.attrib["height"], "42")
+        self.assertEqual(kilometrage.attrib["font-size"], "14")
+        self.assertEqual(distance.attrib["font-size"], "20")
 
     def test_les_graduations_de_100_m_ont_toujours_la_meme_hauteur(self):
         plat = calculer_mise_en_page([15, 168])
