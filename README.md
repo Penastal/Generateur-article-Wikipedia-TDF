@@ -19,11 +19,19 @@ python generateur_parcours_etape.py
 
 Saisir ensuite un identifiant d’étape, par exemple `0602`. Le classeur Google Sheets doit être accessible en lecture par toute personne disposant du lien. Les fichiers GPX sont localisés à partir de la colonne `{{emplacement.fichier.gpx}}`.
 
+La section est affichée dans le terminal et enregistrée dans `sorties/Parcours_0602.txt`. Pour générer l’article complet avec la même section, lancer `python generateur_wikicode_etape.py` et saisir le même identifiant.
+
 ## Fichiers GPX et alertes
 
 Les chemins relatifs sont recherchés depuis la racine du projet puis depuis `gpx/`. La variable d’environnement `TDF_GPX_DIR` permet de choisir un autre dossier. Les anciens chemins Windows sont également retrouvés par nom de fichier dans ces emplacements.
 
 Un écart de distance supérieur à 2 km et à 5 % entre le GPX et la BDD ajoute une alerte en commentaire HTML. Un type d’étape inconnu est conservé dans l’article avec une alerte, tandis que le diagnostic propose la valeur calculée par le GPX à reporter dans la BDD.
+
+## Chapeau en trois phrases
+
+1. La première phrase indique le type, le profil et les difficultés. Les valeurs de la BDD sont prioritaires ; à défaut, les côtes et grandes ascensions sont comptées à partir du GPX.
+2. La deuxième phrase décrit les routes si `{{caracteristique.route}}` est renseignée et signale un parcours inédit le cas échéant. Sans ces informations, elle utilise la comparaison de distance ou le trajet entre les villes. Aucun pavé ou catégorie de col n’est inventé : les catégories « Hors Catégorie » nécessiteront une donnée BDD dédiée.
+3. La troisième phrase annonce le nombre de parties et leurs bornes géographiques. Si le relief est homogène, elle explique qu’aucun découpage n’est nécessaire ; sans GPX, elle signale que le découpage ne peut pas être calculé.
 
 ## Tests
 

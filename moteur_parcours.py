@@ -1573,42 +1573,188 @@ def libelle_partie(ratio: float, net: float, nb_cotes: int, nb_grandes: int) -> 
     return base
 
 
-def chapeau_parcours(fiche: dict, longueur: float) -> str:
-    """Court chapeau de la section Parcours : (1) le parcours est inédit si la ville de départ
-    et / ou d'arrivée n'avait jamais accueilli d'étape ; (2) une phrase sur la longueur."""
-    dep, arr = fiche.get("depart"), fiche.get("arrivee")
-    phrases = []
+def _type_chapeau(typologie: str | None) -> str:
+    if not typologie:
+        return ""
+    if typologie.startswith("Étape "):
+        return typologie[6:]
+    return typologie
 
+
+def _profil_chapeau(fragments: dict) -> str:
+    profil = (fragments.get("caracteristique.profil") or "un profil non précisé").rstrip(" .")
+    if profil.startswith("un parcours"):
+        return "un profil" + profil[len("un parcours"):]
+    return profil
+
+
+def _relief_avec_preposition(relief: str) -> str:
+    relief = relief.rstrip(" .")
+    if relief.startswith(("avec ", "sans ", "dont ")):
+        return relief
+    return f"avec {relief}"
+
+
+def _difficultes_chapeau(analyse: Analyse | None, montees: list[Col] | None,
+                         fragments: dict, base: dict) -> str:
+    if base.get("relief"):
+        return _relief_avec_preposition(base["relief"])
+    if base.get("difficultes_repertoriees") is not None:
+        nombre = base["difficultes_repertoriees"]
+        if nombre <= 0:
+            return "sans difficulté répertoriée"
+        pluriel = "s" if nombre > 1 else ""
+        return (f"avec {en_lettres(nombre, True)} difficulté{pluriel} "
+                f"répertoriée{pluriel}")
+    if analyse is None:
+        relief = fragments.get("caracteristique.relief")
+        if relief:
+            return _relief_avec_preposition(relief)
+        return "dont les difficultés ne sont pas répertoriées"
+
+    grandes = analyse.grandes_ascensions
+    source = montees if montees is not None else analyse.cols
+    cotes = [c for c in source if not c.est_grande_ascension and c.pente_moyenne >= COTE_PENTE_MIN]
+    morceaux = []
+    if grandes:
+        if len(grandes) == 1:
+            morceaux.append("une grande ascension")
+        else:
+            morceaux.append(f"un enchaînement de {en_lettres(len(grandes), True)} grandes ascensions")
+    if cotes:
+        pluriel = "s" if len(cotes) > 1 else ""
+        morceaux.append(f"{en_lettres(len(cotes), True)} côte{pluriel}")
+    if not morceaux:
+        return "sans difficulté majeure"
+    return "avec " + " et ".join(morceaux)
+
+
+def _comparaison_distance_chapeau(fiche: dict, longueur: float) -> str | None:
+    moyenne = fiche.get("longueur_moyenne_editions_precedentes_km")
+    if not moyenne or not longueur:
+        return None
+    rapport = longueur / moyenne
+    ecart = abs(rapport - 1) * 100
+    reference = (f"la moyenne des étapes des éditions précédentes "
+                 f"({fr(round(moyenne), 0)}{NBSP}km)")
+    if rapport < 1 - DISTANCE_ECART:
+        comparaison = f"inférieure de {fr(ecart, 0)}{NBSP}% à {reference}"
+    elif rapport > 1 + DISTANCE_ECART:
+        comparaison = f"supérieure de {fr(ecart, 0)}{NBSP}% à {reference}"
+    else:
+        comparaison = f"proche de {reference}"
+    return f"sa distance est {comparaison}"
+
+
+def _inedit_chapeau(fiche: dict) -> str | None:
+    dep, arr = fiche.get("depart"), fiche.get("arrivee")
     dep_inedit = dep is not None and dep.get("departs_avant") == 0
     arr_inedit = arr is not None and arr.get("arrivees_avant") == 0
     if arr_inedit and dep_inedit:
-        phrases.append(
-            f"Le parcours de cette étape est inédit puisque le Tour de France ne s'est jamais rendu "
-            f"{ville_avec(arr, 'a')} et qu'aucune étape n'est encore partie {ville_avec(dep, 'de')} "
-            f"avant cette édition.")
-    elif arr_inedit:
-        phrases.append(
-            f"Le parcours de cette étape est inédit puisque le Tour de France ne s'est jamais rendu "
-            f"{ville_avec(arr, 'a')} avant cette édition.")
-    elif dep_inedit:
-        phrases.append(
-            f"Le parcours de cette étape est inédit puisqu'aucune étape du Tour de France n'est encore "
-            f"partie {ville_avec(dep, 'de')} avant cette édition.")
+        return (f"le parcours est inédit puisque le Tour de France ne s'est jamais rendu "
+                f"{ville_avec(arr, 'a')} et qu'aucune étape n'est encore partie "
+                f"{ville_avec(dep, 'de')} avant cette édition")
+    if arr_inedit:
+        return (f"le parcours est inédit puisque le Tour de France ne s'est jamais rendu "
+                f"{ville_avec(arr, 'a')} avant cette édition")
+    if dep_inedit:
+        return (f"le parcours est inédit puisqu'aucune étape du Tour de France n'est encore "
+                f"partie {ville_avec(dep, 'de')} avant cette édition")
+    return None
 
-    moyenne = fiche.get("longueur_moyenne_editions_precedentes_km")
-    if moyenne and longueur:
-        rapport = longueur / moyenne
-        ecart = abs(rapport - 1) * 100
-        reference = (f"la moyenne des étapes des éditions précédentes "
-                     f"({fr(round(moyenne), 0)}{NBSP}km)")
-        if rapport < 1 - DISTANCE_ECART:
-            comparaison = f"inférieure de {fr(ecart, 0)}{NBSP}% à {reference}"
-        elif rapport > 1 + DISTANCE_ECART:
-            comparaison = f"supérieure de {fr(ecart, 0)}{NBSP}% à {reference}"
+
+def _phrase_routes_chapeau(fiche: dict, longueur: float, fragments: dict) -> str:
+    clauses = []
+    route = (fragments.get("caracteristique.route") or "").rstrip(" .")
+    if route:
+        if route.startswith("sur "):
+            route = route[4:]
+        clauses.append(f"le parcours emprunte {route}")
+    inedit = _inedit_chapeau(fiche)
+    if inedit:
+        clauses.append(inedit)
+    if not clauses:
+        distance = _comparaison_distance_chapeau(fiche, longueur)
+        if distance:
+            clauses.append(distance)
+    if not clauses:
+        dep, arr = fiche.get("depart"), fiche.get("arrivee")
+        if dep and arr and dep.get("ville") and arr.get("ville"):
+            clauses.append(f"le tracé relie {lien(dep['ville'], dep.get('page'))} "
+                           f"à {lien(arr['ville'], arr.get('page'))}")
         else:
-            comparaison = f"proche de {reference}"
-        phrases.append(f"La distance de l'étape est {comparaison}.")
-    return " ".join(phrases)
+            clauses.append("aucune singularité du tracé n'est répertoriée")
+    texte = " ; ".join(clauses)
+    return texte[0].upper() + texte[1:] + "."
+
+
+def _borne_decoupage(km: float, lieux: list[dict], fiche: dict,
+                     premiere: bool, derniere: bool) -> dict | None:
+    if premiere:
+        dep = fiche.get("depart")
+        if dep and dep.get("ville"):
+            return dep
+    if derniere:
+        arr = fiche.get("arrivee")
+        if arr and arr.get("ville"):
+            return arr
+    if lieux:
+        lieu = min(lieux, key=lambda l: abs(l["km"] - km))
+        if abs(lieu["km"] - km) <= 10:
+            return lieu
+    return None
+
+
+def _texte_borne_decoupage(km: float, lieux: list[dict], fiche: dict,
+                           premiere: bool, derniere: bool, prep: str) -> str:
+    lieu = _borne_decoupage(km, lieux, fiche, premiere, derniere)
+    if lieu:
+        return ville_avec(lieu, prep)
+    kilometrage = f"km{NBSP}{fr(km, 0)}"
+    return f"du {kilometrage}" if prep == "de" else f"au {kilometrage}"
+
+
+def phrase_decoupage(tr: Trace | None, parties: list[tuple[float, float]], montees: list[Col],
+                     lieux: list[dict], fiche: dict) -> str:
+    if not parties:
+        return "Le découpage en sous-sections nécessite l'analyse du tracé GPX."
+    if len(parties) == 1:
+        return "Le parcours présente un relief suffisamment homogène pour être décrit d'un seul tenant."
+    morceaux = []
+    for i, (km0, km1) in enumerate(parties):
+        longueur = km1 - km0
+        dp = tr.dplus_entre(km0, km1)
+        ratio = dp / longueur if longueur else 0.0
+        net = tr.pente_nette(km0, km1)
+        dans = [c for c in montees if km0 <= c.km_sommet <= km1]
+        grandes = [c for c in dans if c.est_grande_ascension]
+        cotes = [c for c in dans if not c.est_grande_ascension and c.pente_moyenne >= COTE_PENTE_MIN]
+        resume = libelle_partie(ratio, net, len(cotes), len(grandes))
+        debut = _texte_borne_decoupage(km0, lieux, fiche, i == 0, False, "de")
+        fin = _texte_borne_decoupage(km1, lieux, fiche, False, i == len(parties) - 1, "a")
+        morceaux.append(f"{resume} {debut} {fin}")
+    enumeration = ", ".join(morceaux[:-1]) + ", puis " + morceaux[-1]
+    return (f"Le parcours pourrait se décomposer en {en_lettres(len(parties), True)} parties : "
+            f"{enumeration}.")
+
+
+def chapeau_parcours(fiche: dict, longueur: float, typologie: str | None = None,
+                     fragments: dict | None = None, analyse: Analyse | None = None,
+                     montees: list[Col] | None = None, texte_decoupage: str | None = None,
+                     base: dict | None = None) -> str:
+    """Chapeau en trois phrases : profil et difficultés, routes et singularités, découpage."""
+    fragments = fragments or {}
+    base = base or {}
+    type_texte = _type_chapeau(typologie)
+    sujet = "Cette étape" + (f" {type_texte}" if type_texte else "")
+    phrase1 = (f"{sujet} présente {_profil_chapeau(fragments)} "
+               f"{_difficultes_chapeau(analyse, montees, fragments, base)}.")
+    phrase2 = _phrase_routes_chapeau(fiche, longueur, fragments)
+    if texte_decoupage is None:
+        texte_decoupage = "Le découpage en sous-sections nécessite l'analyse du tracé GPX."
+    if not texte_decoupage.endswith("."):
+        texte_decoupage += "."
+    return f"{phrase1} {phrase2} {texte_decoupage}"
 
 
 def adjectif_partie(ratio: float) -> str:
@@ -1703,8 +1849,8 @@ def paragraphe_partie(i: int, n: int, km0: float, km1: float, tr: Trace, a: Anal
                       montees: list[Col], lieux: list[dict], fiche: dict,
                       arrivee_frag: str, adj_precedent: str | None = None) -> tuple[str, str, str]:
     """Renvoie (titre, texte, adjectif) d'une partie.
-    Texte : 1) description du relief de la partie, 2) principales difficultés,
-    3) lieux traversés, 4) dénivelé cumulé (+ final pour la dernière partie)."""
+    Texte : relief des parties suivantes, principales difficultés, lieux traversés,
+    dénivelé cumulé (+ final pour la dernière partie)."""
     dep, arr = fiche.get("depart"), fiche.get("arrivee")
     longueur = km1 - km0
     dp = tr.dplus_entre(km0, km1)
@@ -1716,12 +1862,13 @@ def paragraphe_partie(i: int, n: int, km0: float, km1: float, tr: Trace, a: Anal
     cotes = [c for c in dans if not c.est_grande_ascension and c.pente_moyenne >= COTE_PENTE_MIN]
 
     phrases = []
-    # --- 1) description du relief de la partie
+    # --- 1) description du relief des parties suivantes
     adj = adjectif_partie(ratio)
-    sujet = "L'étape" if n == 1 else f"La {ordinal_partie(i, n)} partie"
-    egalement = " également" if (i > 0 and adj_precedent == adj) else ""
-    evolution = chercher_evolution(tr, km0, km1)
-    phrases.append(phrase_relief_partie(sujet, egalement, adj, ratio, net, evolution))
+    if i > 0:
+        sujet = f"La {ordinal_partie(i, n)} partie"
+        egalement = " également" if adj_precedent == adj else ""
+        evolution = chercher_evolution(tr, km0, km1)
+        phrases.append(phrase_relief_partie(sujet, egalement, adj, ratio, net, evolution))
 
     # --- 2) principales difficultés
     if grandes:
@@ -1869,7 +2016,11 @@ def presenter(chemin_gpx: str | None, fiche: dict, base: dict | None = None,
             "fragments": fragments, "sources": {k: "BDD" if v else "—" for k, v in fragments.items()},
             "source_type": "BDD" if base.get("type_etape") else "—",
             "description_synthetique": description_synthetique(fragments, base),
-            "texte_detaille": chapeau_parcours(fiche, longueur), "parties_km": [],
+            "texte_detaille": chapeau_parcours(
+                fiche, longueur, typologie=base.get("type_etape"), fragments=fragments,
+                texte_decoupage=phrase_decoupage(None, [], [], lieux, fiche), base=base,
+            ),
+            "parties_km": [],
             "alertes": alertes,
         }
 
@@ -1921,7 +2072,11 @@ def presenter(chemin_gpx: str | None, fiche: dict, base: dict | None = None,
     montees = detecter_montees(points, waypoints, tr.cum, tr.eles, gain_min=COTE_GAIN_MIN_M,
                                longueur_min=COTE_LONGUEUR_MIN_KM, ecarter_rampes=False)
     parties = decouper(tr, lieux) if tr.longueur >= 2 * PARTIE_MIN_KM else [(0.0, tr.longueur)]
-    blocs = [chapeau_parcours(fiche, longueur)]
+    texte_decoupage = phrase_decoupage(tr, parties, montees, lieux, fiche)
+    blocs = [chapeau_parcours(
+        fiche, longueur, typologie=typologie, fragments=fragments, analyse=a,
+        montees=montees, texte_decoupage=texte_decoupage, base=base,
+    )]
     adj = None
     for i, (k0, k1) in enumerate(parties):
         titre, texte, adj = paragraphe_partie(i, len(parties), k0, k1, tr, a, montees, lieux, fiche,

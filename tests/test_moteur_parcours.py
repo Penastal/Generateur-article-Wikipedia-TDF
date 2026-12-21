@@ -82,6 +82,9 @@ class MoteurCommunTest(unittest.TestCase):
         self.assertEqual(resultat["fragments"]["caracteristique.profil"], "un parcours de montagne")
         self.assertIn("Le dénivelé positif cumulé", resultat["texte_detaille"])
         self.assertNotIn("Le dénivelé cumulé total", resultat["texte_detaille"])
+        chapeau, corps = resultat["texte_detaille"].split("\n\n", 1)
+        self.assertEqual(chapeau.count("."), 3)
+        self.assertFalse(corps.startswith("L'étape est"))
 
     def test_la_cote_indique_sa_longueur_et_sa_pente(self):
         cote = moteur.Col(None, 21.9, 23.2, 1.24, 54.3, 4.37, 6.5, 35.0, 89.0)
@@ -100,6 +103,90 @@ class MoteurCommunTest(unittest.TestCase):
         self.assertIn("la moyenne des étapes des éditions précédentes", texte)
         self.assertIn(f"262{moteur.NBSP}km", texte)
         self.assertNotIn("moyennes connues", texte)
+
+    def test_le_chapeau_comporte_trois_phrases(self):
+        fiche = self._fiche()
+        fiche["longueur_moyenne_editions_precedentes_km"] = 262
+        texte = moteur.chapeau_parcours(
+            fiche,
+            236,
+            typologie="Étape de plaine",
+            fragments={"caracteristique.profil": "un parcours globalement plat"},
+            base={"difficultes_repertoriees": 0},
+            texte_decoupage="Le parcours forme un ensemble homogène.",
+        )
+        self.assertEqual(texte.count("."), 3)
+        self.assertTrue(texte.startswith(
+            "Cette étape de plaine présente un profil globalement plat sans difficulté répertoriée."
+        ))
+        self.assertIn(f"Sa distance est inférieure de 10{moteur.NBSP}%", texte)
+        self.assertNotIn("pavé", texte)
+        self.assertNotIn("Hors Catégorie", texte)
+
+    def test_le_chapeau_compte_les_difficultes_detectees(self):
+        cotes = [
+            moteur.Col(None, 10, 11, 1, 50, 4.5, 6, 0, 50),
+            moteur.Col(None, 20, 21, 1, 60, 5, 6, 0, 60),
+        ]
+        analyse_cotes = mock.Mock(grandes_ascensions=[], cols=cotes)
+        texte_cotes = moteur.chapeau_parcours(
+            self._fiche(), 100, typologie="Étape vallonnée",
+            fragments={"caracteristique.profil": "un parcours vallonné"},
+            analyse=analyse_cotes, montees=cotes, base={},
+        )
+        self.assertIn("avec deux côtes.", texte_cotes)
+
+        grandes = [
+            moteur.Col(None, 10, 20, 10, 1000, 7, 9, 0, 1000),
+            moteur.Col(None, 30, 40, 10, 1100, 7, 9, 0, 1100),
+        ]
+        analyse_grandes = mock.Mock(grandes_ascensions=grandes, cols=grandes)
+        texte_grandes = moteur.chapeau_parcours(
+            self._fiche(), 100, typologie="Étape de montagne",
+            fragments={"caracteristique.profil": "un parcours de montagne"},
+            analyse=analyse_grandes, montees=grandes, base={},
+        )
+        self.assertIn("avec un enchaînement de deux grandes ascensions.", texte_grandes)
+        self.assertNotIn("Hors Catégorie", texte_grandes)
+
+    def test_la_route_et_l_inedit_tiennent_dans_la_deuxieme_phrase(self):
+        fiche = self._fiche()
+        fiche["depart"] = {"ville": "Newtown", "page": "Newtown", "departs_avant": 0}
+        fiche["arrivee"] = {"ville": "Lille", "page": "Lille", "arrivees_avant": 8}
+        texte = moteur.chapeau_parcours(
+            fiche,
+            100,
+            typologie="Étape de plaine",
+            fragments={
+                "caracteristique.profil": "un parcours globalement plat",
+                "caracteristique.route": "sur des secteurs pavés",
+            },
+            base={"difficultes_repertoriees": 0},
+            texte_decoupage="Le parcours forme un ensemble homogène.",
+        )
+        self.assertEqual(texte.count("."), 3)
+        self.assertIn(
+            "Le parcours emprunte des secteurs pavés ; le parcours est inédit "
+            "puisqu'aucune étape du Tour de France n'est encore partie de [[Newtown]]",
+            texte,
+        )
+
+    def test_le_decoupage_annonce_les_parties_et_leurs_bornes(self):
+        trace = mock.Mock()
+        trace.dplus_entre.side_effect = lambda km0, km1: 800 if km0 == 0 else 3200
+        trace.pente_nette.return_value = 0
+        fiche = self._fiche()
+        fiche["depart"] = {"ville": "Paris", "page": "Paris"}
+        fiche["arrivee"] = {"ville": "Lille", "page": "Lille"}
+        lieux = [{"km": 80, "ville": "Amiens", "page": "Amiens"}]
+        texte = moteur.phrase_decoupage(trace, [(0, 80), (80, 160)], [], lieux, fiche)
+        self.assertTrue(texte.startswith("Le parcours pourrait se décomposer en deux parties :"))
+        self.assertIn("un tronçon vallonné de [[Paris]] à [[Amiens]]", texte)
+        self.assertIn("un tronçon très accidenté d'[[Amiens]] à [[Lille]]", texte)
+        unique = moteur.phrase_decoupage(None, [(0, 235.1)], [], [], self._fiche())
+        self.assertIn("d'un seul tenant", unique)
+        indisponible = moteur.phrase_decoupage(None, [], [], [], self._fiche())
+        self.assertIn("nécessite l'analyse du tracé GPX", indisponible)
 
     def test_le_depart_reel_est_rappelle(self):
         texte = moteur.depart_avec_precision({
