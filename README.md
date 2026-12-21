@@ -53,7 +53,7 @@ Dans `sorties/Diagnostic_<étape>.json`, les clés `geocodage` et `recalage` per
 
 ## Références Gallica
 
-Une référence `<ref>{{Article|...}}</ref>` est ajoutée à la fin du chapeau. Son URL est lue dans `{{lien.article.reference.parcours}}`. Si ce champ est vide, le code remonte dans la même édition jusqu’à la première étape précédente possédant une référence et utilise **sa date**, pas celle de l’étape courante.
+Une référence `<ref>{{Article|...}}</ref>` est ajoutée à la fin du chapeau. Le point final de la troisième phrase est placé **après la balise fermante**, sous la forme `… phrase <ref>…</ref>.`, sans point avant la référence ni double punctuation. Son URL est lue dans `{{lien.article.reference.parcours}}`. Si ce champ est vide, le code remonte dans la même édition jusqu’à la première étape précédente possédant une référence et utilise **sa date**, pas celle de l’étape courante.
 
 L’identifiant ark et le numéro de page sont extraits de l’URL Gallica : par exemple, `bd6t51013071/f4.item` produit `pages=4` et `{{Gallica|id=bd6t51013071/f4}}`. Les dates `jj/mm/aaaa` et ISO sont acceptées. Une URL ou une date inexploitable entraîne l’omission de la référence avec un avertissement.
 

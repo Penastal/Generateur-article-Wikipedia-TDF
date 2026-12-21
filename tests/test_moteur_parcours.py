@@ -242,7 +242,7 @@ class MoteurCommunTest(unittest.TestCase):
         attendu = (
             "<ref>{{Article|langue=fr|titre=Itinéraire de l'étape.|"
             "périodique=L'Équipe : le stade, l'air, la route|pages=4|date=27 juin 1952|"
-            "lire en ligne={{Gallica|id=bd6t51013071/f4}}|accès url=libre}}.</ref>"
+            "lire en ligne={{Gallica|id=bd6t51013071/f4}}|accès url=libre}}</ref>"
         )
         self.assertEqual(reference, attendu)
 
@@ -256,8 +256,11 @@ class MoteurCommunTest(unittest.TestCase):
             base={"difficultes_repertoriees": 0},
             texte_decoupage="Le parcours forme un ensemble homogène.",
         )
-        self.assertTrue(texte.endswith(reference))
-        self.assertEqual(texte[:-len(reference)].rstrip().count("."), 3)
+        self.assertTrue(texte.endswith(" " + reference + "."))
+        self.assertIn("Le parcours forme un ensemble homogène " + reference + ".", texte)
+        self.assertNotIn("homogène. " + reference, texte)
+        self.assertNotIn(".</ref>", texte)
+        self.assertEqual(texte.replace(reference, "").count("."), 3)
 
     def test_la_reference_reprend_le_lien_et_la_date_de_l_etape_precedente(self):
         precedente = pd.Series({

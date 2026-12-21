@@ -2140,7 +2140,7 @@ def chapeau_parcours(fiche: dict, longueur: float, typologie: str | None = None,
     texte = f"{phrase1} {phrase2} {texte_decoupage}"
     reference = fiche.get("reference_parcours")
     if reference:
-        texte += f" {reference}"
+        texte = texte.removesuffix(".") + f" {reference}."
     return texte
 
 
@@ -3007,7 +3007,7 @@ def _reference_gallica(page: int, date: str, gallica_id: str) -> str:
         + date
         + "|lire en ligne={{Gallica|id="
         + gallica_id
-        + "}}|accès url=libre}}.</ref>"
+        + "}}|accès url=libre}}</ref>"
     )
 
 
