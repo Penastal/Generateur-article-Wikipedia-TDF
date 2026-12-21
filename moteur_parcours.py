@@ -1250,6 +1250,7 @@ LIGNE_DROITE_FINALE_MIN_M = 1000
 DISTANCE_ECART = 0.08       # écart (8 %) à la distance moyenne des éditions précédentes
 ECART_DISTANCE_GPX_KM = 2.0
 ECART_DISTANCE_GPX_RATIO = 0.05
+SEUIL_BOUCLE_KM = 0.5
 
 
 # =============================================================================
@@ -1319,7 +1320,7 @@ def depart_avec_precision(lieu: dict | None) -> str:
         return ""
     texte = ville_avec(lieu, "de")
     reel = lieu.get("lieu_reel")
-    if reel:
+    if reel and _norm_txt(reel.get("ville")) != _norm_txt(lieu.get("ville")):
         texte += f" (départ réel {ville_avec(reel, 'a')})"
     return texte
 
@@ -1674,8 +1675,56 @@ def _inedit_chapeau(fiche: dict) -> str | None:
     return None
 
 
+def _lieu_reel_chapeau(extremite: dict | None) -> dict | None:
+    if not extremite:
+        return None
+    return extremite.get("lieu_reel") or extremite
+
+
+def _lieux_reels_identiques(depart: dict | None, arrivee: dict | None) -> bool:
+    dep = _lieu_reel_chapeau(depart)
+    arr = _lieu_reel_chapeau(arrivee)
+    if not dep or not arr or not dep.get("ville") or not arr.get("ville"):
+        return False
+    return _norm_txt(dep["ville"]) == _norm_txt(arr["ville"])
+
+
+def _est_boucle(fiche: dict, points: list[Point] | None = None,
+                distance_km: float | None = None) -> bool:
+    if _lieux_reels_identiques(fiche.get("depart"), fiche.get("arrivee")):
+        return True
+    if points and len(points) > 1 and distance_km and distance_km > 0.1:
+        return haversine_km(points[0], points[-1]) <= SEUIL_BOUCLE_KM
+    return False
+
+
+def _clause_lieux_reels(fiche: dict, sujet: str = "le parcours") -> str:
+    dep = _lieu_reel_chapeau(fiche.get("depart"))
+    arr = _lieu_reel_chapeau(fiche.get("arrivee"))
+    est_boucle = fiche.get("est_boucle")
+    if est_boucle is None:
+        est_boucle = _est_boucle(fiche)
+    if est_boucle and dep and arr and dep.get("ville") and arr.get("ville"):
+        if _lieux_reels_identiques(fiche.get("depart"), fiche.get("arrivee")):
+            return (f"{sujet} forme une boucle avec un départ et une arrivée réels "
+                    f"{ville_avec(dep, 'a')}")
+        return (f"{sujet} forme une boucle avec un départ réel {ville_avec(dep, 'a')} "
+                f"et une arrivée réelle {ville_avec(arr, 'a')}")
+    if dep and arr and dep.get("ville") and arr.get("ville"):
+        return (f"le départ réel est donné {ville_avec(dep, 'a')} "
+                f"et l'arrivée réelle est jugée {ville_avec(arr, 'a')}")
+    if dep and dep.get("ville"):
+        return f"le départ réel est donné {ville_avec(dep, 'a')}"
+    if arr and arr.get("ville"):
+        return f"l'arrivée réelle est jugée {ville_avec(arr, 'a')}"
+    return ""
+
+
 def _phrase_routes_chapeau(fiche: dict, longueur: float, fragments: dict) -> str:
     clauses = []
+    lieux_reels = _clause_lieux_reels(fiche)
+    if lieux_reels:
+        clauses.append(lieux_reels)
     route = (fragments.get("caracteristique.route") or "").rstrip(" .")
     if route:
         if route.startswith("sur "):
@@ -1684,17 +1733,12 @@ def _phrase_routes_chapeau(fiche: dict, longueur: float, fragments: dict) -> str
     inedit = _inedit_chapeau(fiche)
     if inedit:
         clauses.append(inedit)
-    if not clauses:
+    if not route:
         distance = _comparaison_distance_chapeau(fiche, longueur)
         if distance:
             clauses.append(distance)
     if not clauses:
-        dep, arr = fiche.get("depart"), fiche.get("arrivee")
-        if dep and arr and dep.get("ville") and arr.get("ville"):
-            clauses.append(f"le tracé relie {lien(dep['ville'], dep.get('page'))} "
-                           f"à {lien(arr['ville'], arr.get('page'))}")
-        else:
-            clauses.append("aucune singularité du tracé n'est répertoriée")
+        clauses.append("aucune information sur le tracé n'est répertoriée")
     texte = " ; ".join(clauses)
     return texte[0].upper() + texte[1:] + "."
 
@@ -1918,8 +1962,17 @@ def paragraphe_partie(i: int, n: int, km0: float, km1: float, tr: Trace, a: Anal
                      key=lambda l: l["km"])
     liste = liste_fr([f"{lien(l['ville'], l.get('page'))} (km{NBSP}{l['km']:.0f})" for l in choisis])
     sujet_lieux = "L'étape" if n == 1 else "Elle"
-    if debut_txt and fin_txt:
+    trajet = ""
+    if fiche.get("est_boucle") and i == n - 1:
+        if i == 0:
+            trajet = _clause_lieux_reels(fiche, sujet_lieux)
+        else:
+            arr_reel = _lieu_reel_chapeau(arr)
+            if arr_reel:
+                trajet = f"{sujet_lieux} revient {ville_avec(arr_reel, 'a')}"
+    elif debut_txt and fin_txt:
         trajet = f"{sujet_lieux} va {debut_txt} {fin_txt}"
+    if trajet:
         phrases.append(trajet + (f", en passant notamment par {liste}." if choisis else "."))
     elif choisis:
         phrases.append(f"{sujet_lieux} traverse notamment {liste}.")
@@ -2006,6 +2059,8 @@ def presenter(chemin_gpx: str | None, fiche: dict, base: dict | None = None,
     Règle de priorité : une valeur renseignée dans la base (`base`) l'emporte sur l'analyse
     du GPX. Sans GPX, seules les valeurs de la base sont utilisées."""
     base = base or {}
+    fiche = dict(fiche)
+    fiche["est_boucle"] = _est_boucle(fiche)
     lieux = fiche.get("lieux", [])
     longueur = fiche.get("longueur_officielle_km") or 0
     CLES = {"profil": "caracteristique.profil", "relief": "caracteristique.relief",
@@ -2037,6 +2092,7 @@ def presenter(chemin_gpx: str | None, fiche: dict, base: dict | None = None,
 
     points, waypoints = parse_gpx(chemin_gpx)
     a = analyser(points, waypoints)
+    fiche["est_boucle"] = _est_boucle(fiche, points, a.distance_km)
     if longueur and a.distance_km:
         ecart = abs(a.distance_km - longueur)
         seuil = max(ECART_DISTANCE_GPX_KM, longueur * ECART_DISTANCE_GPX_RATIO)
@@ -2280,7 +2336,7 @@ def construire_fiche(row, df_etapes: pd.DataFrame, df_lieux: pd.DataFrame, id_et
             page, nom = lien_ville
         else:
             nom, page = lieu, article or lieu
-        reel = {"ville": lieu, "page": article or lieu} if differente and lien_ville and lieu else None
+        reel = {"ville": lieu, "page": article or lieu} if lieu else None
         d = {"ville": nom, "page": page, "lieu_reel": reel}
         # {{occurence.accueil...}} = rang de l'étape parmi les accueils de la ville
         # (1 = première fois ; 0 est aussi traité comme « jamais accueilli avant »).

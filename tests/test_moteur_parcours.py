@@ -1,6 +1,7 @@
 import contextlib
 import inspect
 import io
+import math
 import tempfile
 import unittest
 from pathlib import Path
@@ -168,7 +169,10 @@ class MoteurCommunTest(unittest.TestCase):
         fiche["depart"] = {"ville": "Paris", "page": "Paris"}
         fiche["arrivee"] = {"ville": "Lille", "page": "Lille"}
         phrase = moteur._phrase_routes_chapeau(fiche, 200, {"caracteristique.route": ""})
-        self.assertEqual(phrase, "Le tracé relie [[Paris]] à [[Lille]].")
+        self.assertEqual(
+            phrase,
+            "Le départ réel est donné à [[Paris]] et l'arrivée réelle est jugée à [[Lille]].",
+        )
         self.assertNotIn("distance", phrase)
 
     def test_le_chapeau_comporte_trois_phrases(self):
@@ -235,10 +239,87 @@ class MoteurCommunTest(unittest.TestCase):
         )
         self.assertEqual(texte.count("."), 3)
         self.assertIn(
-            "Le parcours emprunte des secteurs pavés ; le parcours est inédit "
+            "le parcours emprunte des secteurs pavés ; le parcours est inédit "
             "puisqu'aucune étape du Tour de France n'est encore partie de [[Newtown]]",
             texte,
         )
+
+    def test_les_lieux_reels_et_la_distance_sont_affiches_sans_route(self):
+        fiche = self._fiche()
+        fiche["depart"] = {
+            "ville": "Paris",
+            "page": "Paris",
+            "lieu_reel": {"ville": "Pierrefitte-sur-Seine", "page": "Pierrefitte-sur-Seine"},
+        }
+        fiche["arrivee"] = {
+            "ville": "Lille",
+            "page": "Lille",
+            "lieu_reel": {
+                "ville": "l'Hippodrome Serge-Charles de Marcq-en-Barœul",
+                "page": "Marcq-en-Barœul",
+            },
+        }
+        fiche.update({
+            "longueur_moyenne_editions_precedentes_km": 262,
+            "distance_comparaison_complete": True,
+            "distance_comparaison_type": "Étape de plaine",
+        })
+        phrase = moteur._phrase_routes_chapeau(fiche, 236, {"caracteristique.route": ""})
+        self.assertTrue(phrase.startswith(
+            "Le départ réel est donné à [[Pierrefitte-sur-Seine]] et l'arrivée réelle est jugée "
+            "à [[Marcq-en-Barœul|l'Hippodrome Serge-Charles de Marcq-en-Barœul]]"
+        ))
+        self.assertIn(f"; sa distance est inférieure de 10{moteur.NBSP}%", phrase)
+        self.assertNotIn("emprunte", phrase)
+
+    def test_une_boucle_bdd_utilise_les_lieux_reels(self):
+        reel = {"ville": "Stade municipal", "page": "Stade municipal"}
+        fiche = self._fiche()
+        fiche["depart"] = {"ville": "Paris", "page": "Paris", "lieu_reel": reel}
+        fiche["arrivee"] = {"ville": "Paris", "page": "Paris", "lieu_reel": dict(reel)}
+        self.assertTrue(moteur._est_boucle(fiche))
+        phrase = moteur._phrase_routes_chapeau(fiche, 20, {"caracteristique.route": ""})
+        self.assertTrue(phrase.startswith(
+            "Le parcours forme une boucle avec un départ et une arrivée réels à [[Stade municipal]]."
+        ))
+
+    def test_une_boucle_gpx_est_detectee_et_ecrite_dans_le_corps(self):
+        fiche = self._fiche()
+        fiche["depart"] = {
+            "ville": "Paris",
+            "page": "Paris",
+            "lieu_reel": {"ville": "Stade municipal", "page": "Stade municipal"},
+        }
+        fiche["arrivee"] = {
+            "ville": "Paris",
+            "page": "Paris",
+            "lieu_reel": {"ville": "Vélodrome municipal", "page": "Vélodrome municipal"},
+        }
+        self.assertFalse(moteur._est_boucle(
+            fiche,
+            [moteur.Point(45, 6, 100), moteur.Point(46, 7, 100)],
+            200,
+        ))
+        with tempfile.TemporaryDirectory() as dossier:
+            gpx = self._creer_gpx_boucle(dossier)
+            resultat = moteur.presenter(
+                str(gpx),
+                fiche,
+                {"type_etape": "Étape de contre-la-montre individuel"},
+                "clm-individuel",
+            )
+        texte = resultat["texte_detaille"]
+        self.assertIn(
+            "Le parcours forme une boucle avec un départ réel à [[Stade municipal]] "
+            "et une arrivée réelle à [[Vélodrome municipal]]",
+            texte,
+        )
+        self.assertIn(
+            "L'étape forme une boucle avec un départ réel à [[Stade municipal]] "
+            "et une arrivée réelle à [[Vélodrome municipal]]",
+            texte,
+        )
+        self.assertNotIn(" va de ", texte)
 
     def test_le_decoupage_annonce_les_parties_et_leurs_bornes(self):
         trace = mock.Mock()
@@ -376,6 +457,27 @@ class MoteurCommunTest(unittest.TestCase):
             "longueur_officielle_km": None,
             "longueur_moyenne_editions_precedentes_km": None,
         }
+
+    @staticmethod
+    def _creer_gpx_boucle(dossier):
+        points = []
+        for i in range(41):
+            angle = 2 * math.pi * i / 40
+            lat = 45 + 0.001 * math.cos(angle)
+            lon = 6 + 0.001 * math.sin(angle)
+            points.append(
+                f'      <trkpt lat="{lat:.7f}" lon="{lon:.7f}"><ele>100</ele></trkpt>'
+            )
+        contenu = (
+            '<?xml version="1.0" encoding="UTF-8"?>\n'
+            '<gpx version="1.1" xmlns="http://www.topografix.com/GPX/1/1">\n'
+            '  <trk><trkseg>\n'
+            + "\n".join(points)
+            + '\n  </trkseg></trk>\n</gpx>\n'
+        )
+        chemin = Path(dossier) / "boucle.gpx"
+        chemin.write_text(contenu, encoding="utf-8")
+        return chemin
 
     @staticmethod
     def _creer_gpx_montagneux(dossier):
