@@ -173,6 +173,22 @@ class MoteurCommunTest(unittest.TestCase):
         self.assertEqual(phrase, "Le tracé relie [[Paris]] à [[Lille]].")
         self.assertNotIn("distance", phrase)
 
+    def test_un_type_vide_exporte_comme_nan_est_ignore(self):
+        self.assertIsNone(moteur.type_canonique(float("nan")))
+        lignes = [
+            {
+                "Edition": str(annee),
+                "{{type.etape}}": float("nan") if annee == 2017 else "Étape de plaine",
+                "{{distance.etape}}": "200",
+            }
+            for annee in range(2015, 2020)
+        ]
+        statistiques = moteur._statistiques_distance_similarites(
+            pd.DataFrame(lignes), 2020, "Étape de plaine",
+        )
+        self.assertFalse(statistiques["distance_comparaison_complete"])
+        self.assertEqual(statistiques["distance_comparaison_editions_manquantes"], [2017])
+
     def test_le_chapeau_comporte_trois_phrases(self):
         fiche = self._fiche()
         fiche["longueur_moyenne_editions_precedentes_km"] = 262

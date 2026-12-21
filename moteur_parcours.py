@@ -2366,9 +2366,9 @@ def relief_depuis_difficultes(n: int) -> str:
     return f"avec {nombre_en_lettres_feminin(n)} difficultés répertoriées"
 
 
-def type_canonique(texte: str | None) -> str | None:
+def type_canonique(texte: object) -> str | None:
     """Ramène un {{type.etape}} de la base à l'une des typologies connues du script."""
-    t = unicodedata.normalize("NFD", texte or "")
+    t = unicodedata.normalize("NFD", _clean(texte))
     t = "".join(c for c in t if unicodedata.category(c) != "Mn").lower()
     if "contre" in t and "montre" in t:
         return ("Étape de contre-la-montre par équipes" if "equipe" in t
@@ -2923,7 +2923,7 @@ def _lien_vers_page_libelle(wikicode: str):
     return m.group(1).strip(), (m.group(2) or m.group(1)).strip()
 
 
-def _type_distance_similarite(type_etape: str | None) -> str | None:
+def _type_distance_similarite(type_etape: object) -> str | None:
     canonique = type_canonique(type_etape)
     if canonique and canonique.startswith("Étape de contre-la-montre"):
         return "clm"
