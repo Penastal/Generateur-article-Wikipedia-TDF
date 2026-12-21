@@ -7,6 +7,7 @@ from unittest import mock
 import moteur_parcours as moteur
 import profil_parcours as profil_module
 from profil_parcours import construire_profil, generer_fichier_profil, generer_svg
+from profil_rendu_tour import altitude_vers_y, calculer_mise_en_page
 
 
 class ProfilParcoursTest(unittest.TestCase):
@@ -56,8 +57,32 @@ class ProfilParcoursTest(unittest.TestCase):
         svg = generer_svg(profil)
         ET.fromstring(svg)
         self.assertIn("Kilomètres calculés depuis le GPX", svg)
-        self.assertIn(f"km {moteur.fr(cum[index_a])}", svg)
-        self.assertIn(f"km {moteur.fr(cum[index_b])}", svg)
+        self.assertIn(f">{moteur.fr(cum[index_a])}</text>", svg)
+        self.assertIn(f">{moteur.fr(cum[index_b])}</text>", svg)
+
+    def test_le_style_tour_utilise_le_jaune_eurostyle_et_des_noms_horizontaux(self):
+        profil = construire_profil(self._points(), [], [], self._fiche())
+        svg = generer_svg(profil)
+        self.assertIn("#FFC61E", svg)
+        self.assertIn("Eurostyle", svg)
+        self.assertIn("VILLE DÉPART", svg)
+        self.assertIn("VILLE ARRIVÉE", svg)
+        self.assertNotIn("rotate(-90)", svg)
+        self.assertNotIn("<circle", svg)
+
+    def test_les_graduations_de_100_m_ont_toujours_la_meme_hauteur(self):
+        plat = calculer_mise_en_page([15, 168])
+        montagne = calculer_mise_en_page([500, 2600])
+        for mise_en_page in (plat, montagne):
+            self.assertEqual(mise_en_page["pas_altitude"], 100)
+            self.assertEqual(mise_en_page["pixels_par_100m"], 40)
+            y_bas = altitude_vers_y(mise_en_page["y_min"], mise_en_page["y_min"], mise_en_page["bas"])
+            y_haut = altitude_vers_y(
+                mise_en_page["y_min"] + 100, mise_en_page["y_min"], mise_en_page["bas"],
+            )
+            self.assertEqual(y_bas - y_haut, 40)
+        self.assertEqual(plat["bas"], 600)
+        self.assertGreater(montagne["hauteur"], plat["hauteur"])
 
     def test_un_nom_de_col_de_la_bdd_est_associe_au_sommet_gpx(self):
         points = self._points()

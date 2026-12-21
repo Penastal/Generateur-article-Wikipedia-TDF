@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-import html
-import math
 import re
 from pathlib import Path
 
@@ -17,13 +15,13 @@ from moteur_parcours import (
     _norm_txt,
     associer_lieux_gpx,
     detecter_montees,
-    fr,
     geocoder_lieux,
     haversine_km,
     longueur_txt,
     parse_gpx,
     pourcent,
 )
+from profil_rendu_tour import generer_svg_tour
 
 
 def _contient_nom_col(texte: str) -> bool:
@@ -200,145 +198,8 @@ def construire_profil(points: list[Point], waypoints: list[dict], lieux: list[di
     return {"trace": trace, "marqueurs": marqueurs_uniques, "diagnostic": diagnostic}
 
 
-def _pas_nombre(intervalle: float, divisions: int = 6) -> float:
-    brut = max(intervalle / divisions, 1e-6)
-    puissance = 10 ** math.floor(math.log10(brut))
-    for facteur in (1, 2, 5, 10):
-        if brut <= facteur * puissance:
-            return facteur * puissance
-    return 10 * puissance
-
-
-def _coordonnees_svg(value: float) -> str:
-    return f"{value:.1f}"
-
-
-def _texte(x: float, y: float, valeur: str, taille: int = 14,
-           fill: str = "#222222", poids: int = 400, ancrage: str = "start") -> str:
-    return (f'<text x="{_coordonnees_svg(x)}" y="{_coordonnees_svg(y)}" '
-            f'font-size="{taille}" fill="{fill}" font-weight="{poids}" '
-            f'text-anchor="{ancrage}">{html.escape(str(valeur))}</text>')
-
-
 def generer_svg(profil: dict) -> str:
-    trace: Trace = profil["trace"]
-    marqueurs = profil["marqueurs"]
-    diagnostic = profil["diagnostic"]
-    largeur, hauteur = 1400, 900
-    gauche, droite, haut, bas = 100, 1300, 450, 750
-    distance = trace.longueur
-    altitude_min = min(trace.eles)
-    altitude_max = max(trace.eles)
-    pas_altitude = _pas_nombre(max(altitude_max - altitude_min, 1))
-    y_min = math.floor(altitude_min / pas_altitude) * pas_altitude
-    y_max = math.ceil(altitude_max / pas_altitude) * pas_altitude
-    if y_max <= y_min:
-        y_max = y_min + pas_altitude
-
-    def x_km(km: float) -> float:
-        return gauche + km / distance * (droite - gauche) if distance else gauche
-
-    def y_altitude(altitude: float) -> float:
-        return bas - (altitude - y_min) / (y_max - y_min) * (bas - haut)
-
-    svg = [
-        f'<svg xmlns="http://www.w3.org/2000/svg" width="{largeur}" height="{hauteur}" '
-        f'viewBox="0 0 {largeur} {hauteur}">',
-        '<rect width="100%" height="100%" fill="white"/>',
-        '<g font-family="Arial, Helvetica, sans-serif">',
-        _texte(gauche, 45, f"Profil de l'étape {diagnostic.get('id_etape', '')}".rstrip(), 26, poids=700),
-        _texte(
-            gauche, 75,
-            f"Distance GPX : {fr(distance)} km  •  D+ : {fr(diagnostic['denivele_positif_m'], 0)} m",
-            16, fill="#555555",
-        ),
-    ]
-
-    nb_y = int(round((y_max - y_min) / pas_altitude))
-    for i in range(nb_y + 1):
-        altitude = y_min + i * pas_altitude
-        y = y_altitude(altitude)
-        svg.append(f'<line x1="{gauche}" y1="{_coordonnees_svg(y)}" x2="{droite}" '
-                   f'y2="{_coordonnees_svg(y)}" stroke="#DDDDDD" stroke-width="1"/>')
-        svg.append(_texte(gauche - 12, y + 5, f"{round(altitude)} m", 12,
-                          fill="#666666", ancrage="end"))
-
-    pas_km = _pas_nombre(distance)
-    nb_x = int(math.floor(distance / pas_km))
-    kms = [i * pas_km for i in range(nb_x + 1)]
-    if not kms or distance - kms[-1] > pas_km * 0.25:
-        kms.append(distance)
-    elif kms:
-        kms[-1] = distance
-    for km in kms:
-        x = x_km(km)
-        svg.append(f'<line x1="{_coordonnees_svg(x)}" y1="{haut}" x2="{_coordonnees_svg(x)}" '
-                   f'y2="{bas}" stroke="#CFCFCF" stroke-width="1"/>')
-
-    indices = list(range(0, len(trace.points), max(1, len(trace.points) // 1200)))
-    if indices[-1] != len(trace.points) - 1:
-        indices.append(len(trace.points) - 1)
-    coordonnees = [
-        (x_km(trace.cum_gpx[i]), y_altitude(trace.eles[i]))
-        for i in indices
-    ]
-    ligne = " ".join(
-        ("M" if i == 0 else "L") + f"{_coordonnees_svg(x)} {_coordonnees_svg(y)}"
-        for i, (x, y) in enumerate(coordonnees)
-    )
-    aire = (f"M{_coordonnees_svg(coordonnees[0][0])} {bas} "
-            + " ".join(f"L{_coordonnees_svg(x)} {_coordonnees_svg(y)}" for x, y in coordonnees)
-            + f" L{_coordonnees_svg(coordonnees[-1][0])} {bas} Z")
-    svg.append(f'<path d="{aire}" fill="#FFF200" fill-opacity="0.75" stroke="none"/>')
-    svg.append(f'<path d="{ligne}" fill="none" stroke="#C8B900" stroke-width="2"/>')
-    svg.append(f'<rect x="{gauche}" y="{bas}" width="{droite - gauche}" height="45" fill="#111111"/>')
-
-    for km in kms:
-        x = x_km(km)
-        label = f"{fr(km)} km" if km == distance else fr(km)
-        ancrage = "start" if km == 0 else "end" if km == distance else "middle"
-        svg.append(_texte(x, bas + 29, label, 14, fill="white", poids=700, ancrage=ancrage))
-
-    derniers_x = [-math.inf, -math.inf]
-    couleurs = {"depart": "#1688C9", "arrivee": "#111111", "col": "#D71920", "lieu": "#777777"}
-    for index, marqueur in enumerate(marqueurs):
-        x = x_km(marqueur["km"])
-        disponibles = [n for n in range(2) if x - derniers_x[n] >= 110]
-        if disponibles:
-            niveau = disponibles[0]
-        else:
-            niveau = 0 if derniers_x[0] <= derniers_x[1] else 1
-        derniers_x[niveau] = x
-        y_label = 355 + niveau * 55
-        x_label = x + 5 + niveau * 45
-        couleur = couleurs[marqueur["type"]]
-        svg.append(f'<line x1="{_coordonnees_svg(x)}" y1="430" x2="{_coordonnees_svg(x)}" '
-                   f'y2="{bas}" stroke="{couleur}" stroke-width="1.4" stroke-dasharray="6 5"/>')
-        svg.append(f'<circle cx="{_coordonnees_svg(x)}" cy="430" r="7" fill="{couleur}"/>')
-        nom = str(marqueur["nom"])
-        if len(nom) > 30:
-            nom = nom[:29].rstrip() + "…"
-        details = f"km {fr(marqueur['km'])}  •  {round(marqueur['altitude'])} m"
-        svg.append(f'<line x1="{_coordonnees_svg(x)}" y1="{y_label}" '
-                   f'x2="{_coordonnees_svg(x_label - 2)}" y2="{y_label}" '
-                   f'stroke="{couleur}" stroke-width="1"/>')
-        svg.append(f'<g transform="translate({_coordonnees_svg(x_label)} {y_label}) rotate(-90)">')
-        svg.append(_texte(0, 0, nom, 16, poids=700))
-        svg.append(_texte(0, 18, details, 12, fill="#555555"))
-        if marqueur["detail"]:
-            svg.append(_texte(0, 36, marqueur["detail"], 12, fill="#555555"))
-        svg.append('</g>')
-
-    legendes = [("depart", "Départ"), ("lieu", "Lieu principal"), ("col", "Col / côte"), ("arrivee", "Arrivée")]
-    x_legende = gauche
-    for type_lieu, label in legendes:
-        svg.append(f'<circle cx="{x_legende}" cy="835" r="6" fill="{couleurs[type_lieu]}"/>')
-        svg.append(_texte(x_legende + 12, 840, label, 13, fill="#555555"))
-        x_legende += 190
-    svg.append(_texte(droite, 840, "Kilomètres calculés depuis le GPX", 13,
-                      fill="#555555", ancrage="end"))
-    svg.extend(['</g>', '</svg>'])
-    return "\n".join(svg)
+    return generer_svg_tour(profil)
 
 
 def generer_fichier_profil(chemin_gpx: str | Path, fiche: dict, sortie: str | Path,
