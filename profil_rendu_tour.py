@@ -11,6 +11,7 @@ from pathlib import Path
 from moteur_parcours import Trace, fr
 
 JAUNE_TDF = "#FFC61E"
+ORANGE_RELIEF = "#D5A800"
 PIXELS_PAR_100M = 25
 GRADUATION_ALTITUDE_M = 100
 POLICE = "Helvetica, Arial, sans-serif"
@@ -183,19 +184,26 @@ def generer_svg_tour(profil: dict) -> str:
         f'<path id="crochet-droit" d="M{_coordonnees(droite - 20)} 6 '
         f'H{_coordonnees(droite + 6)} V{_coordonnees(hauteur - 6)} '
         f'H{_coordonnees(droite - 20)}" fill="none" stroke="#C8C8C8" stroke-width="2"/>',
+        f'<defs><clipPath id="zone-relief" clipPathUnits="userSpaceOnUse"><path d="{aire}"/></clipPath></defs>',
         f'<g font-family="{POLICE}">',
-        f'<path d="{aire}" fill="{JAUNE_TDF}" stroke="none"/>',
+        f'<path id="silhouette-relief" d="{aire}" fill="{JAUNE_TDF}" stroke="none"/>',
     ]
 
     nb_y = int((y_max - y_min) / GRADUATION_ALTITUDE_M)
-    for i in range(nb_y + 1):
-        altitude = y_min + i * GRADUATION_ALTITUDE_M
-        y = y_altitude(altitude)
+    graduations = [
+        (y_min + i * GRADUATION_ALTITUDE_M, y_altitude(y_min + i * GRADUATION_ALTITUDE_M))
+        for i in range(nb_y + 1)
+    ]
+    svg.append(f'<g id="graduations-altitude" clip-path="url(#zone-relief)" '
+               f'stroke="{ORANGE_RELIEF}" stroke-width="1">')
+    for _, y in graduations:
         svg.append(f'<line x1="{gauche}" y1="{_coordonnees(y)}" x2="{droite}" '
-                   f'y2="{_coordonnees(y)}" stroke="#D9D9D9" stroke-width="1"/>')
+                   f'y2="{_coordonnees(y)}"/>')
+    svg.append('</g>')
+    for altitude, y in graduations:
         svg.append(_texte(gauche - 12, y + 4, f"{round(altitude)} m", 11,
                           fill="#777777", ancrage="end"))
-    svg.append(f'<path d="{ligne}" fill="none" stroke="#D5A800" stroke-width="1.6"/>')
+    svg.append(f'<path d="{ligne}" fill="none" stroke="{ORANGE_RELIEF}" stroke-width="1.6"/>')
 
     for marqueur in marqueurs:
         if marqueur["type"] not in ("depart", "arrivee"):

@@ -142,6 +142,32 @@ class ProfilParcoursTest(unittest.TestCase):
         self.assertEqual(kilometrage.attrib["font-size"], "14")
         self.assertEqual(distance.attrib["font-size"], "20")
 
+    def test_les_graduations_orange_sont_limitees_au_relief(self):
+        profil = construire_profil(self._points(), [], [], self._fiche())
+        svg = generer_svg(profil)
+        root = ET.fromstring(svg)
+        groupe = next(
+            element for element in root.iter()
+            if element.attrib.get("id") == "graduations-altitude"
+        )
+        clip = next(
+            element for element in root.iter()
+            if element.attrib.get("id") == "zone-relief"
+        )
+        silhouette = next(
+            element for element in root.iter()
+            if element.attrib.get("id") == "silhouette-relief"
+        )
+        lignes = [element for element in list(groupe) if element.tag.endswith("line")]
+        self.assertEqual(groupe.attrib["clip-path"], "url(#zone-relief)")
+        self.assertEqual(groupe.attrib["stroke"], "#D5A800")
+        self.assertEqual(clip.attrib["clipPathUnits"], "userSpaceOnUse")
+        self.assertEqual(list(clip)[0].attrib["d"], silhouette.attrib["d"])
+        self.assertEqual(silhouette.attrib["fill"], "#FFC61E")
+        self.assertGreater(len(lignes), 0)
+        self.assertEqual(len(list(groupe)), len(lignes))
+        self.assertNotIn("#D9D9D9", svg)
+
     def test_les_graduations_de_100_m_ont_toujours_la_meme_hauteur(self):
         plat = calculer_mise_en_page([15, 168])
         montagne = calculer_mise_en_page([500, 2600])
