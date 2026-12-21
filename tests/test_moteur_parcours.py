@@ -1,7 +1,12 @@
+import contextlib
 import inspect
+import io
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
+
+import pandas as pd
 
 import generateur_parcours_etape as generateur_parcours
 import generateur_wikicode_etape as generateur_article
@@ -49,6 +54,7 @@ class MoteurCommunTest(unittest.TestCase):
         self.assertEqual(resultat["fragments"]["caracteristique.route"], "une route manuelle")
         self.assertEqual(resultat["fragments"]["caracteristique.arrivee"], "une arrivée manuelle")
         self.assertTrue(all(source == "BDD" for source in resultat["sources"].values()))
+        self.assertEqual(resultat["alertes"], [])
 
     def test_un_clm_utilise_le_profil_libre_et_documente_ce_choix(self):
         with tempfile.TemporaryDirectory() as dossier:
@@ -73,6 +79,93 @@ class MoteurCommunTest(unittest.TestCase):
             moteur.choisir_profil(analyse, typologie_libre),
         )
         self.assertEqual(resultat["fragments"]["caracteristique.profil"], "un parcours de montagne")
+
+    def test_les_altitudes_manquantes_sont_interpolees(self):
+        points = [
+            moteur.Point(45, 6, None),
+            moteur.Point(45, 6, 100.0),
+            moteur.Point(45, 6, None),
+            moteur.Point(45, 6, 200.0),
+            moteur.Point(45, 6, None),
+        ]
+        self.assertEqual(moteur.lisser_altitudes(points, fenetre=1), [100.0, 100.0, 150.0, 200.0, 200.0])
+
+    def test_un_gpx_trop_pauvre_leve_une_value_error(self):
+        points = [moteur.Point(45 + i * 0.0001, 6, 100.0) for i in range(9)]
+        with self.assertRaisesRegex(ValueError, "moins de 10 points"):
+            moteur.analyser(points, [])
+
+    def test_un_gpx_sans_altitude_declenche_le_secours(self):
+        with tempfile.TemporaryDirectory() as dossier:
+            points = "\n".join(
+                f'      <trkpt lat="{45 + i * 0.0001:.7f}" lon="6"/>'
+                for i in range(10)
+            )
+            gpx = Path(dossier) / "sans_altitude.gpx"
+            gpx.write_text(
+                '<gpx version="1.1" xmlns="http://www.topografix.com/GPX/1/1"><trk><trkseg>'
+                + points
+                + '</trkseg></trk></gpx>',
+                encoding="utf-8",
+            )
+            etapes = pd.DataFrame([{
+                "{{id.etape}}": "0602",
+                "Edition": "1947",
+                "{{distance.etape}}": "236",
+            }])
+            lieux = pd.DataFrame(columns=["{{id.étape}}"])
+            erreurs = io.StringIO()
+            with contextlib.redirect_stderr(erreurs):
+                resultat = moteur.preparer_parcours(
+                    etapes.iloc[0], etapes, lieux, "0602", str(gpx),
+                )
+        self.assertIsNone(resultat["gpx"])
+        self.assertIn("sans altitude", resultat["raison_sans_gpx"])
+        self.assertIn("sans altitude", erreurs.getvalue())
+
+    def test_un_ecart_de_distance_important_ajoute_une_alerte(self):
+        with tempfile.TemporaryDirectory() as dossier:
+            gpx = self._creer_gpx_montagneux(dossier)
+            fiche = self._fiche()
+            fiche["longueur_officielle_km"] = 1000.0
+            erreurs = io.StringIO()
+            with contextlib.redirect_stderr(erreurs):
+                resultat = moteur.presenter(str(gpx), fiche)
+        self.assertEqual(len(resultat["alertes"]), 1)
+        self.assertIn("distance GPX", resultat["alertes"][0])
+        self.assertIn("distance GPX", erreurs.getvalue())
+        section = moteur.section_parcours({**resultat, "raison_sans_gpx": ""})
+        self.assertIn("<!-- Alerte parcours : distance GPX", section)
+
+    def test_les_chemins_gpx_absolus_windows_et_relatifs_sont_resolus(self):
+        with tempfile.TemporaryDirectory() as dossier:
+            racine = Path(dossier)
+            dossier_gpx = racine / "gpx"
+            dossier_gpx.mkdir()
+            windows = dossier_gpx / "etape_0602.gpx"
+            windows.write_text("<gpx/>", encoding="utf-8")
+            relatif = dossier_gpx / "1947" / "etape_0603.gpx"
+            relatif.parent.mkdir()
+            relatif.write_text("<gpx/>", encoding="utf-8")
+            with mock.patch.object(moteur, "DOSSIER_SCRIPT", racine), mock.patch.object(moteur, "DOSSIER_GPX", dossier_gpx):
+                row_windows = pd.Series({
+                    moteur.COL_GPX: r"C:\Users\killi\etape_0602.gpx",
+                    "{{id.etape}}": "0602",
+                    "Edition": "1947",
+                    "{{position.etape}}": "1",
+                })
+                row_relatif = pd.Series({
+                    moteur.COL_GPX: "1947/etape_0603.gpx",
+                    "{{id.etape}}": "0603",
+                    "Edition": "1947",
+                    "{{position.etape}}": "2",
+                })
+                chemin_windows, raison_windows = moteur.chercher_gpx(row_windows)
+                chemin_relatif, raison_relatif = moteur.chercher_gpx(row_relatif)
+        self.assertEqual(chemin_windows, windows)
+        self.assertEqual(raison_windows, "")
+        self.assertEqual(chemin_relatif, relatif)
+        self.assertEqual(raison_relatif, "")
 
     @staticmethod
     def _fiche():

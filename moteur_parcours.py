@@ -11,6 +11,7 @@ from __future__ import annotations
 import bisect
 import json
 import math
+import os
 import re
 import statistics
 import sys
@@ -19,7 +20,7 @@ import unicodedata
 import xml.etree.ElementTree as ET
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 from urllib.parse import quote
 from urllib.request import Request, urlopen
 
@@ -603,7 +604,18 @@ def haversine_km(a: Point, b: Point) -> float:
 
 def lisser_altitudes(points: list[Point], fenetre: int = LISSAGE_POINTS) -> list[float]:
     """Moyenne glissante pour réduire le bruit barométrique/GPS."""
-    eles = [p.ele if p.ele is not None else 0.0 for p in points]
+    eles = [p.ele for p in points]
+    connus = [i for i, ele in enumerate(eles) if ele is not None]
+    if not connus:
+        raise ValueError("GPX sans altitude exploitable.")
+    for i in range(connus[0]):
+        eles[i] = eles[connus[0]]
+    for i in range(connus[-1] + 1, len(eles)):
+        eles[i] = eles[connus[-1]]
+    for debut, fin in zip(connus, connus[1:]):
+        for i in range(debut + 1, fin):
+            ratio = (i - debut) / (fin - debut)
+            eles[i] = eles[debut] + ratio * (eles[fin] - eles[debut])
     out = []
     n = len(eles)
     for i in range(n):
@@ -746,7 +758,7 @@ def detecter_montees(points: list[Point], waypoints: list[dict], cum: list[float
 
 def analyser(points: list[Point], waypoints: list[dict]) -> Analyse:
     if len(points) < 10:
-        raise SystemExit("GPX trop pauvre : moins de 10 points de trace.")
+        raise ValueError("GPX trop pauvre : moins de 10 points de trace.")
 
     eles = lisser_altitudes(points)
     has_ele = any(p.ele is not None for p in points)
@@ -1236,6 +1248,8 @@ PARTIES_MAX = 3
 LIGNE_DROITE_MIN_KM = 20.0  # on ne signale que les lignes droites d'au moins 20 km
 LIGNE_DROITE_FINALE_MIN_M = 1000
 DISTANCE_ECART = 0.08       # écart (8 %) à la distance moyenne des éditions précédentes
+ECART_DISTANCE_GPX_KM = 2.0
+ECART_DISTANCE_GPX_RATIO = 0.05
 
 
 # =============================================================================
@@ -1827,6 +1841,7 @@ def presenter(chemin_gpx: str | None, fiche: dict, base: dict | None = None,
     longueur = fiche.get("longueur_officielle_km") or 0
     CLES = {"profil": "caracteristique.profil", "relief": "caracteristique.relief",
             "route": "caracteristique.route", "arrivee": "caracteristique.arrivee"}
+    alertes = []
 
     def relief_base():
         if base.get("relief"):
@@ -1844,10 +1859,19 @@ def presenter(chemin_gpx: str | None, fiche: dict, base: dict | None = None,
             "source_type": "BDD" if base.get("type_etape") else "—",
             "description_synthetique": description_synthetique(fragments, base),
             "texte_detaille": chapeau_parcours(fiche, longueur), "parties_km": [],
+            "alertes": alertes,
         }
 
     points, waypoints = parse_gpx(chemin_gpx)
     a = analyser(points, waypoints)
+    if longueur and a.distance_km:
+        ecart = abs(a.distance_km - longueur)
+        seuil = max(ECART_DISTANCE_GPX_KM, longueur * ECART_DISTANCE_GPX_RATIO)
+        if ecart > seuil:
+            alerte = (f"distance GPX de {fr(a.distance_km)}{NBSP}km contre "
+                      f"{fr(longueur)}{NBSP}km officiels ; les kilométrages des lieux peuvent être décalés")
+            alertes.append(alerte)
+            _warn(alerte)
     typo_gpx, motifs = classifier_detail(a, type_force)
     typo_libre = classifier_detail(a, None)[0] if type_force else typo_gpx
     tr = Trace(points, waypoints)
@@ -1894,6 +1918,7 @@ def presenter(chemin_gpx: str | None, fiche: dict, base: dict | None = None,
         "description_synthetique": description_synthetique(fragments, base),
         "texte_detaille": "\n\n".join(b for b in blocs if b),
         "parties_km": [[round(k0, 1), round(k1, 1)] for k0, k1 in parties],
+        "alertes": alertes,
     }
 
 
@@ -1904,6 +1929,9 @@ def presenter(chemin_gpx: str | None, fiche: dict, base: dict | None = None,
 # à l'analyse du fichier GPX (parties 1 et 2 ci-dessus).
 
 DOSSIER_SCRIPT = Path(__file__).resolve().parent
+DOSSIER_GPX = Path(os.environ.get("TDF_GPX_DIR", "gpx"))
+if not DOSSIER_GPX.is_absolute():
+    DOSSIER_GPX = DOSSIER_SCRIPT / DOSSIER_GPX
 COL_GPX = "{{emplacement.fichier.gpx}}"
 COLS_CARACTERISTIQUES = {
     "caracteristique.profil": ["{{caracteristique.profil}}", "{{caractéristique.profil}}"],
@@ -1940,25 +1968,36 @@ def chercher_gpx(row) -> tuple:
     brut = _get(row, COL_GPX)
     if _is_na(brut):
         return None, "la colonne {{emplacement.fichier.gpx}} est vide pour cette étape"
-    p = Path(brut.strip().strip('"'))
-    if not p.is_absolute():
-        p = DOSSIER_SCRIPT / p
-    if p.is_file():
-        return p, ""
-    if p.is_dir():
-        gpx = sorted(p.glob("*.gpx"))
-        if len(gpx) == 1:
-            return gpx[0], ""
-        id_ = _get(row, "{{id.etape}}")
-        ed, pos = _get(row, "Edition"), _get(row, "{{position.etape}}")
-        motifs = [m.lower() for m in (id_, f"{ed}-stage-{pos}", f"{ed}_stage_{pos}",
-                                      f"etape-{pos}", f"stage-{pos}") if m]
-        choix = [g for g in gpx if any(m in g.stem.lower() for m in motifs)]
-        if len(choix) == 1:
-            return choix[0], ""
-        return None, (f"le dossier {p} contient {len(gpx)} fichiers .gpx et aucun ne correspond "
-                      f"clairement à l'étape {id_} : indique le fichier complet dans la colonne")
-    return None, f"fichier ou dossier introuvable : {p}"
+    brut = brut.strip().strip('"')
+    p = Path(brut)
+    windows = PureWindowsPath(brut)
+    if p.is_absolute():
+        candidats = [p]
+    elif windows.is_absolute():
+        candidats = [DOSSIER_SCRIPT / windows.name, DOSSIER_GPX / windows.name]
+    else:
+        candidats = [DOSSIER_SCRIPT / p, DOSSIER_GPX / p, DOSSIER_GPX / p.name]
+    candidats = list(dict.fromkeys(candidats))
+    raisons = []
+    for candidat in candidats:
+        if candidat.is_file():
+            return candidat, ""
+        if candidat.is_dir():
+            gpx = sorted(candidat.glob("*.gpx"))
+            if len(gpx) == 1:
+                return gpx[0], ""
+            id_ = _get(row, "{{id.etape}}")
+            ed, pos = _get(row, "Edition"), _get(row, "{{position.etape}}")
+            motifs = [m.lower() for m in (id_, f"{ed}-stage-{pos}", f"{ed}_stage_{pos}",
+                                          f"etape-{pos}", f"stage-{pos}") if m]
+            choix = [g for g in gpx if any(m in g.stem.lower() for m in motifs)]
+            if len(choix) == 1:
+                return choix[0], ""
+            raisons.append(f"le dossier {candidat} contient {len(gpx)} fichiers .gpx et aucun ne correspond "
+                           f"clairement à l'étape {id_} : indique le fichier complet dans la colonne")
+    if raisons:
+        return None, raisons[0]
+    return None, f"fichier ou dossier introuvable : {candidats[0]}"
 
 
 def _lien_vers_page_libelle(wikicode: str):
@@ -2090,6 +2129,8 @@ def section_parcours(parcours: dict) -> str:
     if parcours["raison_sans_gpx"]:
         texte = (texte + "\n\n" if texte else "") + (
             f"<!-- Profil du parcours non analysé : {parcours['raison_sans_gpx']}. -->")
+    for alerte in parcours.get("alertes", []):
+        texte = (texte + "\n\n" if texte else "") + f"<!-- Alerte parcours : {alerte} -->"
     return f"== Parcours de l'étape ==\n{texte}"
 
 
