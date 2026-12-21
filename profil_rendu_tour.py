@@ -13,7 +13,7 @@ from moteur_parcours import Trace, fr
 JAUNE_TDF = "#FFC61E"
 PIXELS_PAR_100M = 25
 GRADUATION_ALTITUDE_M = 100
-POLICE = "Eurostyle, Arial, Helvetica, sans-serif"
+POLICE = "Univers Condensed, Arial, Helvetica, sans-serif"
 DOSSIER_ICONES = Path(__file__).resolve().parent / "icones"
 
 

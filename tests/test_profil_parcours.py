@@ -81,7 +81,8 @@ class ProfilParcoursTest(unittest.TestCase):
         )
         images = [element for element in root.iter() if element.tag.endswith("image")]
         self.assertIn("#FFC61E", svg)
-        self.assertIn("Eurostyle", svg)
+        self.assertIn("Univers Condensed", svg)
+        self.assertNotIn("Eurostyle", svg)
         self.assertIn("VILLE DÉPART", svg)
         self.assertIn("VILLE ARRIVÉE", svg)
         self.assertEqual(len(groupes_verticaux), 1)
