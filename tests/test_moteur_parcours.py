@@ -193,6 +193,54 @@ class MoteurCommunTest(unittest.TestCase):
         self.assertNotIn("pavé", texte)
         self.assertNotIn("Hors Catégorie", texte)
 
+    def test_la_reference_gallica_est_extraite_et_ajoutee_au_chapeau(self):
+        row = pd.Series({
+            "{{id.etape}}": "0602",
+            "Edition": "1952",
+            "{{date.etape}}": "27/06/1952",
+            "{{lien.article.reference.parcours}}":
+                "https://gallica.bnf.fr/ark:/12148/bd6t51013071/f4.item",
+        })
+        reference = moteur._reference_parcours(row, pd.DataFrame([row]))
+        attendu = (
+            "<ref>{{Article|langue=fr|titre=Itinéraire de l'étape.|"
+            "périodique=L'Équipe : le stade, l'air, la route|pages=4|date=27 juin 1952|"
+            "lire en ligne={{Gallica|id=bd6t51013071/f4}}|accès url=libre}}.</ref>"
+        )
+        self.assertEqual(reference, attendu)
+
+        fiche = self._fiche()
+        fiche["reference_parcours"] = reference
+        texte = moteur.chapeau_parcours(
+            fiche,
+            100,
+            typologie="Étape de plaine",
+            fragments={"caracteristique.profil": "un parcours globalement plat"},
+            base={"difficultes_repertoriees": 0},
+            texte_decoupage="Le parcours forme un ensemble homogène.",
+        )
+        self.assertTrue(texte.endswith(reference))
+        self.assertEqual(texte[:-len(reference)].rstrip().count("."), 3)
+
+    def test_la_reference_reprend_le_lien_et_la_date_de_l_etape_precedente(self):
+        precedente = pd.Series({
+            "{{id.etape}}": "0608",
+            "Edition": "1947",
+            "{{date.etape}}": "1947-07-02 00:00:00",
+            "{{lien.article.reference.parcours}}":
+                "https://gallica.bnf.fr/ark:/12148/bd6t599472z/f2.item",
+        })
+        courante = pd.Series({
+            "{{id.etape}}": "0609",
+            "Edition": "1947",
+            "{{date.etape}}": "1947-07-03 00:00:00",
+            "{{lien.article.reference.parcours}}": "",
+        })
+        reference = moteur._reference_parcours(courante, pd.DataFrame([precedente, courante]))
+        self.assertIn("pages=2|date=2 juillet 1947", reference)
+        self.assertIn("{{Gallica|id=bd6t599472z/f2}}", reference)
+        self.assertNotIn("3 juillet 1947", reference)
+
     def test_le_chapeau_compte_les_difficultes_detectees(self):
         cotes = [
             moteur.Col(None, 10, 11, 1, 50, 4.5, 6, 0, 50),

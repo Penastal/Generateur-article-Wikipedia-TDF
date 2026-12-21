@@ -33,6 +33,12 @@ Un écart de distance supérieur à 2 km et à 5 % entre le GPX et la BDD ajoute
 2. La deuxième phrase relie les villes d’étape, puis précise les lieux réels lorsqu’ils diffèrent. Une boucle est reconnue lorsque les lieux réels sont identiques dans la BDD ou lorsque les extrémités du GPX sont distantes de 0,5 km au maximum. La nature de la route — pavés, traversées de villes, routes de montagne, etc. — n’est ajoutée que si `{{caracteristique.route}}` est renseignée ; si le champ est vide, aucune description de route n’est inventée. Un parcours inédit est signalé le cas échéant. Lorsque le champ route est vide, la comparaison de distance est conservée si elle est disponible : elle porte sur les étapes du même type dans les cinq éditions précédentes présentes, avec regroupement des CLM individuels et par équipes. Elle n’apparaît que si **chacune** de ces éditions contient au moins une étape du même type avec une distance valide. Aucun type manquant n’est assimilé à une catégorie et aucune catégorie de col n’est inventée.
 3. La troisième phrase annonce le nombre de parties et leurs bornes géographiques. Si le relief est homogène, elle explique qu’aucun découpage n’est nécessaire ; sans GPX, elle signale que le découpage ne peut pas être calculé.
 
+## Références Gallica
+
+Une référence `<ref>{{Article|...}}</ref>` est ajoutée à la fin du chapeau. Son URL est lue dans `{{lien.article.reference.parcours}}`. Si ce champ est vide, le code remonte dans la même édition jusqu’à la première étape précédente possédant une référence et utilise **sa date**, pas celle de l’étape courante.
+
+L’identifiant ark et le numéro de page sont extraits de l’URL Gallica : par exemple, `bd6t51013071/f4.item` produit `pages=4` et `{{Gallica|id=bd6t51013071/f4}}`. Les dates `jj/mm/aaaa` et ISO sont acceptées. Une URL ou une date inexploitable entraîne l’omission de la référence avec un avertissement.
+
 ## Tests
 
 ```bash
@@ -43,4 +49,4 @@ Les tests utilisent des traces GPX synthétiques et ne nécessitent pas d’acc�
 
 ## État du projet
 
-Le classeur BDD n’est pas inclus. Le moteur de parcours est mutualisé et les deux points d’entrée utilisent la même implémentation. Les références bibliographiques des parcours restent à ajouter manuellement.
+Le classeur BDD n’est pas inclus. Le moteur de parcours est mutualisé et les deux points d’entrée utilisent la même implémentation. Les références Gallica des parcours sont générées automatiquement à partir de la BDD.

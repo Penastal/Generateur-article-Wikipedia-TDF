@@ -20,6 +20,7 @@ import unicodedata
 import xml.etree.ElementTree as ET
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
+from datetime import datetime
 from pathlib import Path, PureWindowsPath
 from urllib.parse import quote
 from urllib.request import Request, urlopen
@@ -1830,7 +1831,11 @@ def chapeau_parcours(fiche: dict, longueur: float, typologie: str | None = None,
         texte_decoupage = "Le découpage en sous-sections nécessite l'analyse du tracé GPX."
     if not texte_decoupage.endswith("."):
         texte_decoupage += "."
-    return f"{phrase1} {phrase2} {texte_decoupage}"
+    texte = f"{phrase1} {phrase2} {texte_decoupage}"
+    reference = fiche.get("reference_parcours")
+    if reference:
+        texte += f" {reference}"
+    return texte
 
 
 def adjectif_partie(ratio: float) -> str:
@@ -2317,6 +2322,76 @@ def _statistiques_distance_similarites(df_etapes: pd.DataFrame, annee: int,
     return resultat
 
 
+_MOIS_FR = (
+    "janvier", "février", "mars", "avril", "mai", "juin",
+    "juillet", "août", "septembre", "octobre", "novembre", "décembre",
+)
+
+
+def _date_reference(row) -> str:
+    brut = _get(row, "{{date.etape}}")
+    for format_date in ("%d/%m/%Y", "%d/%m/%Y %H:%M:%S", "%Y-%m-%d %H:%M:%S", "%Y-%m-%d"):
+        try:
+            date = datetime.strptime(brut, format_date)
+            return f"{date.day} {_MOIS_FR[date.month - 1]} {date.year}"
+        except ValueError:
+            pass
+    raise ValueError(f"date d'étape illisible : {brut!r}")
+
+
+def _parametres_gallica(url: str) -> tuple[int, str]:
+    ark = re.search(r"ark:/12148/([^/?#]+)", url)
+    page = re.search(r"/f(\d+)(?:\.item)?(?:[/?#.]|$)", url)
+    if not ark or not page:
+        raise ValueError(f"URL Gallica sans ark ou sans page : {url}")
+    numero = int(page.group(1))
+    return numero, f"{ark.group(1)}/f{numero}"
+
+
+def _reference_gallica(page: int, date: str, gallica_id: str) -> str:
+    return (
+        "<ref>{{Article|langue=fr|titre=Itinéraire de l'étape.|"
+        "périodique=L'Équipe : le stade, l'air, la route|pages="
+        + str(page)
+        + "|date="
+        + date
+        + "|lire en ligne={{Gallica|id="
+        + gallica_id
+        + "}}|accès url=libre}}.</ref>"
+    )
+
+
+def _reference_parcours(row, df_etapes: pd.DataFrame) -> str | None:
+    url = _get(row, "{{lien.article.reference.parcours}}")
+    source = row
+    if _is_na(url):
+        editions = pd.to_numeric(df_etapes["Edition"], errors="coerce")
+        ids = pd.to_numeric(df_etapes["{{id.etape}}"], errors="coerce")
+        annee = pd.to_numeric(pd.Series([_get(row, "Edition")]), errors="coerce").iloc[0]
+        id_actuel = pd.to_numeric(pd.Series([_get(row, "{{id.etape}}")]), errors="coerce").iloc[0]
+        if pd.isna(annee) or pd.isna(id_actuel):
+            return None
+        candidats = df_etapes[(editions == annee) & (ids < id_actuel)].copy()
+        candidats["_id"] = ids.loc[candidats.index]
+        candidats = candidats.sort_values("_id", ascending=False)
+        source = None
+        for _, candidat in candidats.iterrows():
+            url_candidat = _get(candidat, "{{lien.article.reference.parcours}}")
+            if not _is_na(url_candidat):
+                source = candidat
+                url = url_candidat
+                break
+        if source is None:
+            return None
+    try:
+        page, gallica_id = _parametres_gallica(url)
+        date = _date_reference(source)
+    except ValueError as erreur:
+        _warn(f"Référence de parcours ignorée pour l'étape {_get(row, '{{id.etape}}')} : {erreur}")
+        return None
+    return _reference_gallica(page, date, gallica_id)
+
+
 def lire_valeurs_base(row) -> dict:
     """Valeurs saisies dans la base : elles l'emportent sur l'analyse du GPX."""
     def val(*colonnes):
@@ -2382,6 +2457,7 @@ def construire_fiche(row, df_etapes: pd.DataFrame, df_lieux: pd.DataFrame, id_et
         "arrivee": extremite(False),
         "longueur_officielle_km": distance,
         **_statistiques_distance_similarites(df_etapes, annee, _get(row, "{{type.etape}}")),
+        "reference_parcours": _reference_parcours(row, df_etapes),
         "lieux": get_tous_lieux_for_stage(df_lieux, id_etape),
     }
 
