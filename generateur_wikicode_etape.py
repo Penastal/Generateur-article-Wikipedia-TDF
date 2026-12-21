@@ -72,6 +72,7 @@ from moteur_parcours import (
     normalize_id,
     preparer_parcours,
     section_parcours,
+    type_pour_base,
 )
 
 # Noms des colonnes de l'onglet #6. La colonne contenant l'année de l'édition
@@ -1348,7 +1349,8 @@ if __name__ == "__main__":
             if DIAGNOSTIC:
                 print("--- Valeurs utilisées pour le 2e paragraphe de l'introduction ---")
                 print(f"GPX analysé : {DIAGNOSTIC.get('gpx') or 'aucun'}")
-                print(f"{{{{type.etape}}}} : {DIAGNOSTIC.get('typologie') or '(vide)'}  [{DIAGNOSTIC.get('source_type')}]")
+                type_diagnostic, source_type = type_pour_base(DIAGNOSTIC)
+                print(f"{{{{type.etape}}}} : {type_diagnostic or '(vide)'}  [{source_type}]")
                 for cle in ("caracteristique.profil", "caracteristique.relief", "caracteristique.route",
                             "caracteristique.arrivee"):
                     print(f"{{{{{cle}}}}} : {DIAGNOSTIC['fragments'].get(cle) or '(vide)'}  [{DIAGNOSTIC['sources'].get(cle)}]")

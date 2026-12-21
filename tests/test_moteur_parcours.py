@@ -20,6 +20,7 @@ class MoteurCommunTest(unittest.TestCase):
         self.assertIs(generateur_article.load_data, moteur.load_data)
         self.assertIs(generateur_article.preparer_parcours, moteur.preparer_parcours)
         self.assertIs(generateur_article.DIAGNOSTIC, moteur.DIAGNOSTIC)
+        self.assertIs(generateur_article.type_pour_base, moteur.type_pour_base)
         self.assertTrue(callable(generateur_article.generate_article_wikicode))
 
     def test_la_phrase_de_relief_est_celle_de_la_version_autonome(self):
@@ -79,6 +80,49 @@ class MoteurCommunTest(unittest.TestCase):
             moteur.choisir_profil(analyse, typologie_libre),
         )
         self.assertEqual(resultat["fragments"]["caracteristique.profil"], "un parcours de montagne")
+        self.assertIn("Le dénivelé positif cumulé", resultat["texte_detaille"])
+        self.assertNotIn("Le dénivelé cumulé total", resultat["texte_detaille"])
+
+    def test_la_cote_indique_sa_longueur_et_sa_pente(self):
+        cote = moteur.Col(None, 21.9, 23.2, 1.24, 54.3, 4.37, 6.5, 35.0, 89.0)
+        texte = moteur.decrire_cote(cote, [])
+        attendu = f"une côte (km{moteur.NBSP}23) : 1,2{moteur.NBSP}km à 4,4{moteur.NBSP}%"
+        self.assertEqual(texte, attendu)
+        self.assertNotIn("dénivelé moyen", texte)
+
+    def test_le_chapeau_chiffre_la_comparaison_de_distance(self):
+        texte = moteur.chapeau_parcours({
+            "depart": None,
+            "arrivee": None,
+            "longueur_moyenne_editions_precedentes_km": 262,
+        }, 236)
+        self.assertIn(f"inférieure de 10{moteur.NBSP}%", texte)
+        self.assertIn("la moyenne des étapes des éditions précédentes", texte)
+        self.assertIn(f"262{moteur.NBSP}km", texte)
+        self.assertNotIn("moyennes connues", texte)
+
+    def test_le_depart_reel_est_rappelle(self):
+        texte = moteur.depart_avec_precision({
+            "ville": "Paris",
+            "page": "Paris",
+            "lieu_reel": {"ville": "Pierrefitte-sur-Seine", "page": "Pierrefitte-sur-Seine"},
+        })
+        self.assertEqual(texte, "de [[Paris]] (départ réel à [[Pierrefitte-sur-Seine]])")
+
+    def test_un_type_inconnu_est_signale_sans_etre_remplace(self):
+        with tempfile.TemporaryDirectory() as dossier:
+            gpx = self._creer_gpx_montagneux(dossier)
+            erreurs = io.StringIO()
+            with contextlib.redirect_stderr(erreurs):
+                resultat = moteur.presenter(
+                    str(gpx), self._fiche(), {"type_etape": "Étape acccidentée"},
+                )
+        self.assertEqual(resultat["typologie"], "Étape acccidentée")
+        self.assertEqual(moteur.type_pour_base(resultat), ("Étape de montagne", "analyse GPX"))
+        self.assertTrue(any("non reconnu" in alerte for alerte in resultat["alertes"]))
+        self.assertIn("non reconnu", erreurs.getvalue())
+        section = moteur.section_parcours({**resultat, "raison_sans_gpx": ""})
+        self.assertIn("type d'étape non reconnu", section)
 
     def test_les_altitudes_manquantes_sont_interpolees(self):
         points = [

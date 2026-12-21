@@ -1314,6 +1314,16 @@ def ville_avec(l: dict | None, prep: str) -> str:
     return "de " + lien(ville, page)
 
 
+def depart_avec_precision(lieu: dict | None) -> str:
+    if not lieu:
+        return ""
+    texte = ville_avec(lieu, "de")
+    reel = lieu.get("lieu_reel")
+    if reel:
+        texte += f" (départ réel {ville_avec(reel, 'a')})"
+    return texte
+
+
 def liste_fr(elements: list[str]) -> str:
     if len(elements) <= 1:
         return "".join(elements)
@@ -1512,13 +1522,13 @@ def lieu_proche(lieux: list[dict], km: float, rayon: float = 3.0) -> dict | None
 # Rédaction
 # =============================================================================
 def decrire_cote(c: Col, lieux: list[dict], rang: str | None = None) -> str:
-    mesure = f"de {pourcent(c.pente_moyenne)} de dénivelé moyen sur {longueur_txt(c.longueur_km)}"
+    mesure = f"{longueur_txt(c.longueur_km)} à {pourcent(c.pente_moyenne)}"
     km = f"km{NBSP}{c.km_sommet:.0f}"
     if rang:
-        return f"{rang} ({km}) {mesure}"
+        return f"{rang} ({km}) : {mesure}"
     l = lieu_proche(lieux, c.km_sommet)
     ou = f" {ville_avec(l, 'a')}" if l else ""
-    return f"une côte{ou} ({km}) {mesure}"
+    return f"une côte{ou} ({km}) : {mesure}"
 
 
 def decrire_grande(c: Col, lieux: list[dict]) -> str:
@@ -1588,15 +1598,16 @@ def chapeau_parcours(fiche: dict, longueur: float) -> str:
     moyenne = fiche.get("longueur_moyenne_editions_precedentes_km")
     if moyenne and longueur:
         rapport = longueur / moyenne
+        ecart = abs(rapport - 1) * 100
+        reference = (f"la moyenne des étapes des éditions précédentes "
+                     f"({fr(round(moyenne), 0)}{NBSP}km)")
         if rapport < 1 - DISTANCE_ECART:
-            comparaison = "plus courte que les moyennes"
+            comparaison = f"inférieure de {fr(ecart, 0)}{NBSP}% à {reference}"
         elif rapport > 1 + DISTANCE_ECART:
-            comparaison = "plus longue que les moyennes"
+            comparaison = f"supérieure de {fr(ecart, 0)}{NBSP}% à {reference}"
         else:
-            comparaison = "proche des moyennes"
-        debut = "Enfin, la" if phrases else "La"
-        phrases.append(f"{debut} distance de l'étape est {comparaison} connues des éditions "
-                       f"précédentes du Tour de France.")
+            comparaison = f"proche de {reference}"
+        phrases.append(f"La distance de l'étape est {comparaison}.")
     return " ".join(phrases)
 
 
@@ -1742,7 +1753,7 @@ def paragraphe_partie(i: int, n: int, km0: float, km1: float, tr: Trace, a: Anal
     # --- 3) lieux traversés
     l0 = lieu_proche(lieux, km0, 0.5) if i > 0 else None
     l1 = lieu_proche(lieux, km1, 0.5) if i < n - 1 else None
-    debut_txt = (ville_avec(dep, "de") if dep and i == 0 else ville_avec(l0, "de") if l0 else "")
+    debut_txt = (depart_avec_precision(dep) if dep and i == 0 else ville_avec(l0, "de") if l0 else "")
     fin_txt = (ville_avec(arr, "a") if arr and i == n - 1 else ville_avec(l1, "a") if l1 else "")
     passages = [l for l in lieux if km0 + 3 < l["km"] < km1 - 3 and l not in (l0, l1)]
     choisis = sorted([l for l in passages if l.get("intro")][:5] or echantillon(passages, 5),
@@ -1756,7 +1767,7 @@ def paragraphe_partie(i: int, n: int, km0: float, km1: float, tr: Trace, a: Anal
         phrases.append(f"{sujet_lieux} traverse notamment {liste}.")
 
     # --- 4) dénivelé, lignes droites
-    phrases.append(f"Le dénivelé cumulé total sur cette portion est d'environ {fr(arrondi_denivele(dp), 0)}{NBSP}mètres "
+    phrases.append(f"Le dénivelé positif cumulé sur cette portion est d'environ {fr(arrondi_denivele(dp), 0)}{NBSP}mètres "
                    f"sur {fr(longueur, 0)}{NBSP}km.")
     droite = plus_longue_ligne_droite(tr, km0, km1)
     if droite >= LIGNE_DROITE_MIN_KM:
@@ -1879,9 +1890,15 @@ def presenter(chemin_gpx: str | None, fiche: dict, base: dict | None = None,
     # --- type d'étape : la base l'emporte
     type_base = base.get("type_etape")
     typologie = type_base or typo_gpx
-    typo_calcul = typo_libre if type_force else (type_canonique(type_base) or typo_gpx)
+    type_base_canonique = type_canonique(type_base)
+    typo_calcul = typo_libre if type_force else (type_base_canonique or typo_gpx)
     source_type = "BDD" if type_base else "analyse GPX"
-    if type_base and type_canonique(type_base) not in (None, typo_gpx):
+    if type_base and type_base_canonique is None:
+        alerte = f"type d'étape non reconnu dans la base : « {type_base} » ; valeur conservée"
+        alertes.append(alerte)
+        motifs = list(motifs) + [alerte]
+        _warn(alerte)
+    elif type_base and type_base_canonique != typo_gpx:
         motifs = list(motifs) + [f"le GPX donnerait « {typo_gpx} » ; la valeur de la base « {type_base} » est conservée"]
 
     # --- fragments : la base l'emporte, sinon analyse du GPX
@@ -2055,7 +2072,8 @@ def construire_fiche(row, df_etapes: pd.DataFrame, df_lieux: pd.DataFrame, id_et
             page, nom = lien_ville
         else:
             nom, page = lieu, article or lieu
-        d = {"ville": nom, "page": page}
+        reel = {"ville": lieu, "page": article or lieu} if differente and lien_ville and lieu else None
+        d = {"ville": nom, "page": page, "lieu_reel": reel}
         # {{occurence.accueil...}} = rang de l'étape parmi les accueils de la ville
         # (1 = première fois ; 0 est aussi traité comme « jamais accueilli avant »).
         try:
@@ -2146,6 +2164,12 @@ def generer_section_parcours(df_etapes, df_lieux, id_etape: str, gpx_override=No
     return section_parcours(parcours)
 
 
+def type_pour_base(diagnostic: dict) -> tuple:
+    if any("type d'étape non reconnu" in alerte for alerte in diagnostic.get("alertes", [])):
+        return diagnostic.get("typologie_gpx"), "analyse GPX"
+    return diagnostic.get("typologie"), diagnostic.get("source_type")
+
+
 def afficher_valeurs_pour_la_base() -> None:
     """Valeurs qui alimenteront la courte phrase du 2e paragraphe de l'introduction."""
     d = DIAGNOSTIC
@@ -2153,7 +2177,8 @@ def afficher_valeurs_pour_la_base() -> None:
         return
     print("--- Valeurs pour la phrase du parcours (2e paragraphe de l'introduction) ---")
     print(f"GPX analysé : {d.get('gpx') or 'aucun'}")
-    lignes = [("{{type.etape}}", d.get("typologie"), d.get("source_type"))]
+    type_diagnostic, source_type = type_pour_base(d)
+    lignes = [("{{type.etape}}", type_diagnostic, source_type)]
     for cle in ("caracteristique.profil", "caracteristique.relief", "caracteristique.route",
                 "caracteristique.arrivee"):
         lignes.append(("{{" + cle + "}}", d["fragments"].get(cle), d["sources"].get(cle)))
