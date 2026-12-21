@@ -9,6 +9,7 @@ Outils Python destinés à générer le wikicode des articles consacrés aux ét
 - `generateur_parcours_etape.py` : génère uniquement la section « Parcours de l’étape » et affiche les valeurs calculées à reporter dans la base.
 - `profil_parcours.py` : construit les marqueurs d’un profil à partir des kilométrages GPX.
 - `profil_rendu_tour.py` : applique l’échelle fixe de 100 m et le style visuel du Tour de France au SVG.
+- `icones/depart.png` et `icones/arrivee.png` : pictogrammes des extrémités, incorporés au SVG.
 - `generateur_profil_etape.py` : lanceur interactif du prototype de profil SVG.
 
 ## Utilisation
@@ -52,11 +53,11 @@ Dans `sorties/Diagnostic_<étape>.json`, les clés `geocodage` et `recalage` per
 
 Lancer `python generateur_profil_etape.py 0602`, ou démarrer `python generateur_profil_etape.py` puis saisir l’identifiant. Le script produit `sorties/Profil_0602.svg`, lisible dans un navigateur ou intégrable à Wikipédia, et `sorties/Profil_0602.json` pour contrôler les marqueurs. Aucune bibliothèque graphique supplémentaire n’est requise.
 
-Le rendu utilise le jaune officiel `#FFC61E`. Les graduations sont uniquement de **100 m**, avec une échelle fixe de **40 px par tranche de 100 m** sur toutes les étapes ; la hauteur du SVG s’adapte à l’amplitude pour préserver le relief, qui reste donc visuellement très plat sur les étapes de plaine. Les localités sont écrites horizontalement en majuscules, avec l’altitude au-dessus et sans point sur leur connecteur. Le départ et l’arrivée ont de grands noms horizontaux en gras, leur altitude et un drapeau. La police déclarée est **Eurostyle**, avec `Arial, Helvetica, sans-serif` en repli ; le rendu Eurostyle exact nécessite que cette police soit installée sur le poste ou intégrée avec une licence valide.
+Le rendu utilise le jaune officiel `#FFC61E`. Les graduations sont uniquement de **100 m**, avec une échelle fixe de **25 px par tranche de 100 m** sur toutes les étapes ; la hauteur du SVG s’adapte à l’amplitude pour préserver le relief, qui reste donc visuellement très plat sur les étapes de plaine. Les localités et les cols ont des étiquettes **verticales**, avec l’altitude avant le nom en majuscules et sans point sur leur connecteur. Seuls le départ et l’arrivée ont de grands noms **horizontaux** en gras. Leurs icônes PNG sont intégrées en base64 dans le SVG, qui reste ainsi autonome. La police déclarée est **Eurostyle**, avec `Arial, Helvetica, sans-serif` en repli ; le rendu Eurostyle exact nécessite que cette police soit installée sur le poste ou intégrée avec une licence valide.
 
 Dans ce prototype, **toutes les positions et tous les kilométrages affichés proviennent du GPX**, sans conversion vers le kilométrage officiel. Les lieux cochés dans `{{selection.lieu.intro}}` sont associés géographiquement à la trace, puis affichés à leur km GPX ; le départ et l’arrivée sont ajoutés automatiquement. Si aucun lieu n’est coché, **8 lieux de la BDD régulièrement espacés** sont choisis en excluant les extrémités à moins de 2 km, et la clé `methode_selection_lieux` du JSON vaut `echantillonnage_regulier`. Les noms commençant par `Col`, `Côte`, `Mont`, `Pic` ou `Sommet` dans `{{lieu.passage}}` ou `{{nom.commune}}` sont recherchés dans un rayon de 4 km GPX et de 8 km autour des sommets détectés. Un sommet sans nom BDD est étiqueté « Sommet non nommé » plutôt que de recevoir un nom inventé.
 
-Le JSON indique la distance GPX, le D+, chaque marqueur avec son km et son altitude, les lieux principaux non positionnés et les cols non associés. Les départements, catégories officielles et drapeaux personnalisés seront traités dans une itération ultérieure. Comme pour le texte, le premier géocodage nécessite Internet ; les réponses sont ensuite mises en cache.
+Le JSON indique la distance GPX, le D+, chaque marqueur avec son km et son altitude, les lieux principaux non positionnés et les cols non associés. Les départements et catégories officielles seront traités dans une itération ultérieure. Comme pour le texte, le premier géocodage nécessite Internet ; les réponses sont ensuite mises en cache.
 
 ## Chapeau en trois phrases
 

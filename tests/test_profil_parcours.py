@@ -60,14 +60,39 @@ class ProfilParcoursTest(unittest.TestCase):
         self.assertIn(f">{moteur.fr(cum[index_a])}</text>", svg)
         self.assertIn(f">{moteur.fr(cum[index_b])}</text>", svg)
 
-    def test_le_style_tour_utilise_le_jaune_eurostyle_et_des_noms_horizontaux(self):
+    def test_le_style_tour_distingue_localites_verticales_et_extremites_horizontales(self):
         profil = construire_profil(self._points(), [], [], self._fiche())
+        profil["marqueurs"].insert(1, {
+            "km": profil["trace"].longueur / 2,
+            "altitude": 100,
+            "nom": "Ville étape",
+            "type": "lieu",
+            "detail": "",
+        })
         svg = generer_svg(profil)
+        root = ET.fromstring(svg)
+        groupes_verticaux = [
+            element for element in root.iter()
+            if element.tag.endswith("g")
+            and "rotate(-90)" in element.attrib.get("transform", "")
+        ]
+        texte_vertical = " ".join(
+            "".join(groupe.itertext()) for groupe in groupes_verticaux
+        )
+        images = [element for element in root.iter() if element.tag.endswith("image")]
         self.assertIn("#FFC61E", svg)
         self.assertIn("Eurostyle", svg)
         self.assertIn("VILLE DÉPART", svg)
         self.assertIn("VILLE ARRIVÉE", svg)
-        self.assertNotIn("rotate(-90)", svg)
+        self.assertEqual(len(groupes_verticaux), 1)
+        self.assertIn("100 m", texte_vertical)
+        self.assertIn("VILLE ÉTAPE", texte_vertical)
+        self.assertNotIn("VILLE DÉPART", texte_vertical)
+        self.assertNotIn("VILLE ARRIVÉE", texte_vertical)
+        self.assertEqual(len(images), 2)
+        for image in images:
+            href = image.attrib["{http://www.w3.org/1999/xlink}href"]
+            self.assertTrue(href.startswith("data:image/png;base64,"))
         self.assertNotIn("<circle", svg)
 
     def test_les_graduations_de_100_m_ont_toujours_la_meme_hauteur(self):
@@ -75,12 +100,12 @@ class ProfilParcoursTest(unittest.TestCase):
         montagne = calculer_mise_en_page([500, 2600])
         for mise_en_page in (plat, montagne):
             self.assertEqual(mise_en_page["pas_altitude"], 100)
-            self.assertEqual(mise_en_page["pixels_par_100m"], 40)
+            self.assertEqual(mise_en_page["pixels_par_100m"], 25)
             y_bas = altitude_vers_y(mise_en_page["y_min"], mise_en_page["y_min"], mise_en_page["bas"])
             y_haut = altitude_vers_y(
                 mise_en_page["y_min"] + 100, mise_en_page["y_min"], mise_en_page["bas"],
             )
-            self.assertEqual(y_bas - y_haut, 40)
+            self.assertEqual(y_bas - y_haut, 25)
         self.assertEqual(plat["bas"], 600)
         self.assertGreater(montagne["hauteur"], plat["hauteur"])
 
