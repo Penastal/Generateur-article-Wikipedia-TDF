@@ -1,6 +1,7 @@
 import contextlib
 import inspect
 import io
+import json
 import math
 import tempfile
 import unittest
@@ -493,6 +494,218 @@ class MoteurCommunTest(unittest.TestCase):
         self.assertEqual(raison_windows, "")
         self.assertEqual(chemin_relatif, relatif)
         self.assertEqual(raison_relatif, "")
+
+    def test_le_geocodage_valide_le_nom_et_utilise_son_cache(self):
+        lieu = {
+            "km": 22,
+            "ville": "La Chapelle-en-Serval",
+            "page": "La Chapelle-en-Serval",
+            "code_insee": "60145",
+        }
+
+        def telecharger(url):
+            if "/communes/60145?" in url:
+                return json.dumps({
+                    "nom": "Chelles", "code": "60145",
+                    "centre": {"coordinates": [3.0407, 49.3455]},
+                }).encode()
+            if "communes?nom=" in url:
+                return json.dumps([{
+                    "nom": "La Chapelle-en-Serval", "code": "60142",
+                    "centre": {"coordinates": [2.5261, 49.1226]},
+                }]).encode()
+            raise AssertionError(url)
+
+        with tempfile.TemporaryDirectory() as dossier:
+            cache = Path(dossier) / "geocodage.json"
+            with contextlib.redirect_stderr(io.StringIO()):
+                lieux, diagnostic = moteur.geocoder_lieux(
+                    [lieu], cache_path=cache, telechargeur=telecharger,
+                )
+                def interdit(url):
+                    raise AssertionError("le cache devrait éviter cet appel")
+                cachés, _ = moteur.geocoder_lieux(
+                    [lieu], cache_path=cache, telechargeur=interdit,
+                )
+        self.assertEqual(lieux[0]["code_insee"], "60145")
+        self.assertEqual(lieux[0]["code_geocodage"], "60142")
+        self.assertEqual(lieux[0]["lat"], 49.1226)
+        self.assertEqual(cachés[0]["lon"], 2.5261)
+        self.assertIn("Chelles", diagnostic["avertissements"][0])
+
+    def test_le_geocodage_departage_les_homonymes_par_le_gpx(self):
+        lieu = {"km": 50, "ville": "Clermont", "page": "Clermont", "code_insee": "60166"}
+        points = [moteur.Point(49.0, 2.5, 100)]
+
+        def telecharger(url):
+            if "/communes/60166?" in url:
+                return json.dumps({
+                    "nom": "Coudun", "code": "60166",
+                    "centre": {"coordinates": [2.8, 49.4]},
+                }).encode()
+            return json.dumps([
+                {"nom": "Clermont", "code": "09097", "centre": {"coordinates": [1.0, 44.0]}},
+                {"nom": "Clermont", "code": "60157", "centre": {"coordinates": [2.5, 49.0]}},
+            ]).encode()
+
+        with tempfile.TemporaryDirectory() as dossier:
+            with contextlib.redirect_stderr(io.StringIO()):
+                lieux, _ = moteur.geocoder_lieux(
+                    [lieu], cache_path=Path(dossier) / "cache.json",
+                    telechargeur=telecharger, points=points,
+                )
+        self.assertEqual(lieux[0]["code_geocodage"], "60157")
+        self.assertEqual(lieux[0]["statut_geocodage"], "nom_apres_divergence_code_et_trace")
+
+    def test_le_secours_wikidata_resout_une_commune_absente_de_l_api(self):
+        lieu = {
+            "km": 0, "ville": "Pierrefitte-sur-Seine",
+            "page": "Pierrefitte-sur-Seine", "code_insee": "93059",
+        }
+        points = [moteur.Point(48.965, 2.361, 100)]
+
+        def telecharger(url):
+            if "action=wbsearchentities" in url:
+                return json.dumps({"search": [
+                    {"id": "Q253939", "label": "Pierrefitte-sur-Seine"},
+                    {"id": "Q1543301", "label": "canton de Pierrefitte-sur-Seine",
+                     "aliases": ["Pierrefitte-sur-Seine"]},
+                ]}).encode()
+            if "action=wbgetentities" in url:
+                return json.dumps({"entities": {
+                    "Q253939": {
+                        "labels": {"fr": {"value": "Pierrefitte-sur-Seine"}},
+                        "claims": {"P625": [{"mainsnak": {"datavalue": {"value": {
+                            "latitude": 48.9647, "longitude": 2.3608,
+                            "globe": "http://www.wikidata.org/entity/Q2",
+                        }}}}]},
+                    },
+                    "Q1543301": {
+                        "labels": {"fr": {"value": "canton de Pierrefitte-sur-Seine"}},
+                        "claims": {"P625": [{"mainsnak": {"datavalue": {"value": {
+                            "latitude": 48.0, "longitude": 2.0,
+                            "globe": "http://www.wikidata.org/entity/Q2",
+                        }}}}]},
+                    },
+                }}).encode()
+            if "/communes/93059?" in url:
+                return b"{}"
+            return b"[]"
+
+        with tempfile.TemporaryDirectory() as dossier:
+            with contextlib.redirect_stderr(io.StringIO()):
+                lieux, _ = moteur.geocoder_lieux(
+                    [lieu], cache_path=Path(dossier) / "cache.json",
+                    telechargeur=telecharger, points=points,
+                )
+        self.assertEqual(lieux[0]["qid_wikidata"], "Q253939")
+        self.assertEqual(lieux[0]["source_geocodage"], "wikidata.org")
+        self.assertAlmostEqual(lieux[0]["lat"], 48.9647)
+
+    def test_le_geocodage_reessaie_une_limitation_de_debit(self):
+        lieu = {"km": 0, "ville": "Paris", "page": "Paris", "code_insee": "75056"}
+        appels = []
+
+        def telecharger(url):
+            appels.append(url)
+            if len(appels) == 1:
+                erreur = Exception("429")
+                erreur.code = 429
+                raise erreur
+            return json.dumps({
+                "nom": "Paris", "code": "75056",
+                "centre": {"coordinates": [2.347, 48.8589]},
+            }).encode()
+
+        with tempfile.TemporaryDirectory() as dossier:
+            with mock.patch.object(moteur.time, "sleep"), contextlib.redirect_stderr(io.StringIO()):
+                lieux, _ = moteur.geocoder_lieux(
+                    [lieu], cache_path=Path(dossier) / "cache.json", telechargeur=telecharger,
+                )
+        self.assertEqual(len(appels), 2)
+        self.assertEqual(lieux[0]["statut_geocodage"], "code_insee_valide")
+
+    def test_le_recalage_interpole_par_morceaux_entre_les_ancres(self):
+        points = [moteur.Point(45, 6 + i * 0.01, 100) for i in range(101)]
+        cum = [0.0]
+        for i in range(1, len(points)):
+            cum.append(cum[-1] + moteur.haversine_km(points[i - 1], points[i]))
+        lieux = [
+            {"km": 20, "ville": "A", "page": "A", "lat": points[10].lat, "lon": points[10].lon},
+            {"km": 50, "ville": "B", "page": "B", "lat": points[40].lat, "lon": points[40].lon},
+            {"km": 80, "ville": "C", "page": "C", "lat": points[70].lat, "lon": points[70].lon},
+        ]
+        recalage = moteur.construire_recalage(points, cum, lieux, 100)
+        self.assertEqual(recalage.methode, "ancres_geographiees")
+        self.assertEqual(recalage.diagnostic["nb_ancres_interieures"], 3)
+        self.assertAlmostEqual(recalage.vers_officiel(cum[40]), 50)
+        self.assertAlmostEqual(recalage.vers_gpx(50), cum[40])
+        milieu = (cum[10] + cum[40]) / 2
+        self.assertAlmostEqual(recalage.vers_officiel(milieu), 35)
+        longueur_gpx = cum[40] - cum[10]
+        col = moteur.Col(None, cum[10], cum[40], longueur_gpx, 100, 5, 6, 0, 100,
+                         lat_sommet=points[40].lat, lon_sommet=points[40].lon,
+                         km_sommet_gpx=cum[40])
+        recalage.appliquer_montees([col])
+        self.assertAlmostEqual(col.km_debut, 20)
+        self.assertAlmostEqual(col.km_sommet, 50)
+        self.assertEqual(col.longueur_km, longueur_gpx)
+        self.assertEqual(col.pente_moyenne, 5)
+        self.assertEqual(col.km_sommet_gpx, cum[40])
+        trace = moteur.Trace(points, [])
+        recalage.appliquer_trace(trace)
+        self.assertAlmostEqual(trace.longueur, 100)
+        self.assertAlmostEqual(trace.cum[40], 50)
+
+    def test_le_recalage_respecte_les_deux_passages_d_une_boucle(self):
+        points = [moteur.Point(45, 6 + i * 0.01, 100) for i in range(51)]
+        points += [moteur.Point(45, 6 + (100 - i) * 0.01, 100) for i in range(51, 101)]
+        cum = [0.0]
+        for i in range(1, len(points)):
+            cum.append(cum[-1] + moteur.haversine_km(points[i - 1], points[i]))
+        lieux = [
+            {"km": 20, "ville": "Boucle", "page": "Boucle",
+             "lat": points[30].lat, "lon": points[30].lon},
+            {"km": 80, "ville": "Boucle", "page": "Boucle",
+             "lat": points[70].lat, "lon": points[70].lon},
+        ]
+        recalage = moteur.construire_recalage(points, cum, lieux, 100)
+        self.assertAlmostEqual(lieux[0]["km_gpx"], cum[30])
+        self.assertAlmostEqual(lieux[1]["km_gpx"], cum[70])
+        self.assertLess(lieux[0]["km_gpx"], lieux[1]["km_gpx"])
+        self.assertEqual(recalage.diagnostic["nb_ancres_interieures"], 2)
+
+    def test_la_difficulte_distingue_lieu_exact_alentours_et_repli(self):
+        cote = moteur.Col(
+            None, 19, 20, 1, 50, 5, 6, 0, 50,
+            lat_sommet=45, lon_sommet=4, km_sommet_gpx=20,
+        )
+        exact = {"km": 20, "km_gpx": 20, "ville": "Villefranche-sur-Saône",
+                 "page": "Villefranche-sur-Saône", "lat": 45, "lon": 4}
+        alentour = dict(exact, km=23, km_gpx=23, lat=45.03)
+        loin = dict(exact, lat=46)
+        self.assertIn("une côte à [[Villefranche-sur-Saône]]", moteur.decrire_cote(cote, [exact]))
+        self.assertIn(
+            "une côte aux alentours de [[Villefranche-sur-Saône]]",
+            moteur.decrire_cote(cote, [alentour]),
+        )
+        self.assertEqual(
+            moteur.decrire_cote(cote, [loin]),
+            f"une côte (km{moteur.NBSP}20) : 1{moteur.NBSP}km à 5{moteur.NBSP}%",
+        )
+
+    def test_les_lieux_repetes_a_des_km_differents_sont_conserves(self):
+        colonnes = {
+            "{{id.étape}}": ["0602", "0602", "0602"],
+            "{{kilometrage}}": ["20", "20", "80"],
+            "{{nom.commune}}": ["Boucle", "Boucle", "Boucle"],
+            "{{article.wikipédia.lieu.traversee}}": ["Boucle", "Boucle", "Boucle"],
+            "{{selection.lieu.intro}}": ["", "", ""],
+            "{{code.insee.commune}}": ["12345", "12345", "12345"],
+        }
+        lieux = moteur.get_tous_lieux_for_stage(pd.DataFrame(colonnes), "0602")
+        self.assertEqual([lieu["km"] for lieu in lieux], [20, 80])
+        self.assertEqual(lieux[0]["code_insee"], "12345")
 
     @staticmethod
     def _fiche():

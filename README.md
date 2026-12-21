@@ -19,13 +19,31 @@ python generateur_parcours_etape.py
 
 Saisir ensuite un identifiant d’étape, par exemple `0602`. Le classeur Google Sheets doit être accessible en lecture par toute personne disposant du lien. Les fichiers GPX sont localisés à partir de la colonne `{{emplacement.fichier.gpx}}`.
 
-La section est affichée dans le terminal et enregistrée dans `sorties/Parcours_0602.txt`. Pour générer l’article complet avec la même section, lancer `python generateur_wikicode_etape.py` et saisir le même identifiant.
+La section est affichée dans le terminal et enregistrée dans `sorties/Parcours_0602.txt`. Le fichier `sorties/Diagnostic_0602.json` accompagne cette sortie avec le détail du géocodage et du recalage. Pour générer l’article complet avec la même section, lancer `python generateur_wikicode_etape.py` et saisir le même identifiant.
 
 ## Fichiers GPX et alertes
 
 Les chemins relatifs sont recherchés depuis la racine du projet puis depuis `gpx/`. La variable d’environnement `TDF_GPX_DIR` permet de choisir un autre dossier. Les anciens chemins Windows sont également retrouvés par nom de fichier dans ces emplacements.
 
 Un écart de distance supérieur à 2 km et à 5 % entre le GPX et la BDD ajoute une alerte en commentaire HTML. Un type d’étape inconnu est conservé dans l’article avec une alerte, tandis que le diagnostic propose la valeur calculée par le GPX à reporter dans la BDD.
+
+## Recalage des kilométrages et localisation des difficultés
+
+Le moteur combine les kilométrages officiels de l’onglet `#3-Liste-lieux-traverses-etapes` avec les points du GPX. Les lieux sont géocodés avec `geo.api.gouv.fr`, puis avec Wikidata si le premier service ne les résout pas ou si le résultat est trop éloigné du tracé. Le nom renvoyé est validé : si le code INSEE de la BDD correspond à une autre commune, une recherche par nom est effectuée. Les homonymes sont départagés par leur distance au GPX. Une divergence est affichée dans les avertissements et dans le diagnostic ; **la BDD n’est jamais modifiée silencieusement**.
+
+Les coordonnées sont mises en cache dans `cache_bdd/geocodage_lieux.json`, avec une clé liée à l’emprise du GPX pour éviter de réutiliser un mauvais homonyme sur une autre étape. Internet est donc nécessaire lors des premiers lancements, mais pas pour relire des résultats déjà cachés. Une indisponibilité des services n’empêche pas la génération : le moteur utilise les ancres disponibles, puis un recalage linéaire si aucune ancre intérieure fiable ne subsiste.
+
+Chaque lieu retenu devient une ancre `(km officiel, km GPX)`. Les ancres sont choisies dans l’ordre du parcours et les distances sont interpolées **par morceaux** entre elles. Le relief et les altitudes continuent à provenir du GPX, tandis que les kilométrages affichés et les lieux traversés utilisent le référentiel officiel. Une même commune traversée à deux kilométrages différents est conservée deux fois, ce qui permet de traiter les boucles.
+
+Une difficulté est localisée seulement si la distance géographique et l’écart de kilométrage aligné sont tous deux suffisamment faibles :
+
+- lieu proche et kilométrage concordant : « une côte à [[...]] » ;
+- concordance moins précise : « une côte aux alentours de [[...]] » ;
+- confiance insuffisante : aucun nom n’est inventé et seul le kilométrage est indiqué.
+
+Ces comparaisons utilisent le centre de la commune, pas ses limites administratives. Un lieu historique mal orthographié, un lieu-dit sans coordonnées ou une commune homonyme trop éloignée peut donc rester sans ancre. C’est volontaire : le repli est préférable à une localisation fausse.
+
+Dans `sorties/Diagnostic_<étape>.json`, les clés `geocodage` et `recalage` permettent de contrôler le résultat. `ancres_retenues` donne les km GPX et officiels, la distance au tracé, la confiance et le résidu d’interpolation ; `ancres_ecartees`, `lieux_non_geocodes`, `lieux_sans_candidat` et `lieux_sans_ancre` expliquent les replis. Le terminal affiche également un résumé du nombre d’ancres et des deux distances.
 
 ## Chapeau en trois phrases
 
@@ -45,8 +63,8 @@ L’identifiant ark et le numéro de page sont extraits de l’URL Gallica : par
 python -m unittest discover -s tests -v
 ```
 
-Les tests utilisent des traces GPX synthétiques et ne nécessitent pas d’accès au classeur Google Sheets.
+Les tests utilisent des traces GPX synthétiques et des réponses simulées : ils ne nécessitent ni accès au classeur Google Sheets, ni accès aux services de géocodage.
 
 ## État du projet
 
-Le classeur BDD n’est pas inclus. Le moteur de parcours est mutualisé et les deux points d’entrée utilisent la même implémentation. Les références Gallica des parcours sont générées automatiquement à partir de la BDD.
+Le classeur BDD n’est pas inclus. Le moteur de parcours est mutualisé et les deux points d’entrée utilisent la même implémentation. Les références Gallica des parcours sont générées automatiquement à partir de la BDD. Le recalage géographique et la localisation confiante des difficultés sont documentés ci-dessus ; les caches et les sorties générées ne font pas partie des sources à committer.

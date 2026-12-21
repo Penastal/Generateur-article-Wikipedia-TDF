@@ -34,10 +34,12 @@ Le moteur est mutualisé dans `moteur_parcours.py`, également utilisé par
 generateur_wikicode_etape.py.
 """
 
+import json
 import sys
 
 from moteur_parcours import (
     CACHE_DUREE_MIN,
+    DIAGNOSTIC,
     DOSSIER_SCRIPT,
     afficher_valeurs_pour_la_base,
     chercher_gpx,
@@ -87,5 +89,10 @@ if __name__ == "__main__":
             fichier = sorties / f"Parcours_{normalize_id(saisie)}.txt"
             fichier.write_text(section + "\n", encoding="utf-8")
             print(f"\n(Enregistré : {fichier})")
+            fichier_diagnostic = sorties / f"Diagnostic_{normalize_id(saisie)}.json"
+            fichier_diagnostic.write_text(
+                json.dumps(DIAGNOSTIC, ensure_ascii=False, indent=2), encoding="utf-8",
+            )
+            print(f"(Diagnostic du recalage : {fichier_diagnostic})")
         except ValueError as e:
             print(f"Erreur : {e}")

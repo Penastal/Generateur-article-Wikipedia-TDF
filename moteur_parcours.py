@@ -90,7 +90,7 @@ def normalize_id(id_etape: str) -> str:
 
 
 def _telecharger(url: str, timeout: int = 90) -> bytes:
-    requete = Request(url, headers={"User-Agent": "Mozilla/5.0"})
+    requete = Request(url, headers={"User-Agent": "GenerateurArticleWikipediaTDF/1.0"})
     with urlopen(requete, timeout=timeout) as reponse:
         return reponse.read()
 
@@ -454,6 +454,9 @@ class Col:
     pente_max: float
     alt_debut: float = 0.0     # altitude au pied de l'ascension (m)
     alt_sommet: float = 0.0    # altitude au sommet (m)
+    lat_sommet: float | None = None
+    lon_sommet: float | None = None
+    km_sommet_gpx: float | None = None
 
     @property
     def score(self) -> float:
@@ -717,7 +720,8 @@ def affiner_debut(cum: list[float], eles: list[float], creux: int, sommet: int,
 def detecter_montees(points: list[Point], waypoints: list[dict], cum: list[float],
                      eles: list[float], gain_min: float = COL_GAIN_MIN_M,
                      longueur_min: float = COL_LONGUEUR_MIN_KM,
-                     ecarter_rampes: bool = True) -> list[Col]:
+                     ecarter_rampes: bool = True,
+                     cum_gpx: list[float] | None = None) -> list[Col]:
     """Détecte les montées (hystérésis, replats, fusion). Les seuils par défaut
     donnent les « difficultés » de l'analyse ; des seuils plus bas permettent
     de repérer les petites côtes pour le texte détaillé du parcours."""
@@ -734,7 +738,9 @@ def detecter_montees(points: list[Point], waypoints: list[dict], cum: list[float
             pmax = pente_max_fenetre(cum, eles, creux, sommet)
             nom = associer_waypoint(waypoints, points[sommet])
             col = Col(nom, cum[creux], cum[sommet], long_km, gain, pente, pmax,
-                      eles[creux], eles[sommet])
+                      eles[creux], eles[sommet], lat_sommet=points[sommet].lat,
+                      lon_sommet=points[sommet].lon,
+                      km_sommet_gpx=(cum_gpx if cum_gpx is not None else cum)[sommet])
             if col.est_difficulte or not ecarter_rampes:   # faibles rampes (< 3 %, < 200 m)
                 cols.append(col)
 
@@ -943,6 +949,9 @@ def fusionner_cols(cols: list[Col]) -> list[Col]:
                 max(prec.pente_max, c.pente_max),
                 prec.alt_debut,
                 c.alt_sommet,
+                lat_sommet=c.lat_sommet,
+                lon_sommet=c.lon_sommet,
+                km_sommet_gpx=c.km_sommet_gpx,
             )
         else:
             fusionnes.append(c)
@@ -1374,6 +1383,7 @@ class Trace:
         self.cum = [0.0]
         for i in range(1, len(points)):
             self.cum.append(self.cum[-1] + haversine_km(points[i - 1], points[i]))
+        self.cum_gpx = list(self.cum)
         self.eles = lisser_altitudes(points)
         self.dplus = dplus_cumule(self.eles)
         self.longueur = self.cum[-1]
@@ -1398,6 +1408,255 @@ class Trace:
         lat = a.lat + (b.lat - a.lat) * t
         lon = a.lon + (b.lon - a.lon) * t
         return lon * 111.32 * math.cos(math.radians(lat)), lat * 110.57
+
+
+GEOCODAGE_RAYON_KM = 10.0
+ANCRE_COUX_ABSENCE = 7.0
+LOCALISATION_GEO_MAX_KM = 12.0
+LOCALISATION_KM_MAX = 8.0
+
+
+@dataclass
+class RecalageKilometrage:
+    ancres: list[dict]
+    distance_gpx_km: float
+    distance_officielle_km: float
+    methode: str
+    diagnostic: dict
+
+    @staticmethod
+    def _interpole(km: float, source: list[float], cible: list[float]) -> float:
+        if len(source) == 1:
+            return cible[0]
+        if km <= source[0]:
+            i = 0
+        elif km >= source[-1]:
+            i = len(source) - 2
+        else:
+            i = max(0, min(bisect.bisect_right(source, km) - 1, len(source) - 2))
+        span = source[i + 1] - source[i]
+        if span <= 0:
+            return cible[i]
+        ratio = (km - source[i]) / span
+        return cible[i] + ratio * (cible[i + 1] - cible[i])
+
+    def vers_officiel(self, km: float) -> float:
+        return self._interpole(
+            km,
+            [a["km_gpx"] for a in self.ancres],
+            [a["km_officiel"] for a in self.ancres],
+        )
+
+    def vers_gpx(self, km: float) -> float:
+        return self._interpole(
+            km,
+            [a["km_officiel"] for a in self.ancres],
+            [a["km_gpx"] for a in self.ancres],
+        )
+
+    def appliquer_trace(self, trace: Trace) -> None:
+        trace.cum = [self.vers_officiel(km) for km in trace.cum_gpx]
+        trace.longueur = trace.cum[-1]
+
+    def appliquer_montees(self, montees: list[Col]) -> None:
+        for col in montees:
+            col.km_debut = self.vers_officiel(col.km_debut)
+            col.km_sommet = self.vers_officiel(col.km_sommet)
+
+    def appliquer_analyse(self, analyse: Analyse) -> None:
+        self.appliquer_montees(analyse.cols)
+        analyse.distance_km = self.distance_officielle_km
+        analyse.col_le_plus_dur = max(
+            analyse.cols,
+            key=lambda c: c.denivele_m * (c.pente_moyenne / 5.0) ** 1.5,
+        ) if analyse.cols else None
+
+
+def _coordonnees_lieu(lieu: dict) -> tuple[float, float] | None:
+    try:
+        lat = float(lieu.get("lat"))
+        lon = float(lieu.get("lon"))
+    except (TypeError, ValueError):
+        return None
+    if not (-90 <= lat <= 90 and -180 <= lon <= 180):
+        return None
+    return lat, lon
+
+
+def _candidats_lieu_gpx(lieu: dict, points: list[Point], cum: list[float]) -> list[dict]:
+    coordonnees = _coordonnees_lieu(lieu)
+    if coordonnees is None or len(points) < 2:
+        return []
+    centre = Point(coordonnees[0], coordonnees[1], None)
+    distances = [haversine_km(centre, point) for point in points]
+    candidats = []
+    for i, distance in enumerate(distances):
+        gauche = distances[i - 1] if i else math.inf
+        droite = distances[i + 1] if i + 1 < len(distances) else math.inf
+        if distance <= GEOCODAGE_RAYON_KM and distance <= gauche and distance <= droite:
+            candidats.append({
+                "index": i,
+                "km_gpx": cum[i],
+                "distance_km": distance,
+            })
+    candidats.sort(key=lambda c: c["km_gpx"])
+    separes = []
+    for candidat in candidats:
+        if separes and candidat["km_gpx"] - separes[-1]["km_gpx"] < 0.75:
+            if candidat["distance_km"] < separes[-1]["distance_km"]:
+                separes[-1] = candidat
+        else:
+            separes.append(candidat)
+    if len(separes) > 24:
+        separes = sorted(separes, key=lambda c: c["distance_km"])[:24]
+        separes.sort(key=lambda c: c["km_gpx"])
+    return separes
+
+
+def associer_lieux_gpx(lieux: list[dict], points: list[Point], cum: list[float],
+                       distance_officielle_km: float) -> tuple[list[dict], dict]:
+    ratio_global = cum[-1] / distance_officielle_km if distance_officielle_km > 0 else 1.0
+    etats = [{"cout": 0.0, "ancres": [], "dernier": None}]
+    sans_candidat = []
+    for lieu in lieux:
+        if _coordonnees_lieu(lieu) is None:
+            continue
+        candidats = _candidats_lieu_gpx(lieu, points, cum)
+        if not candidats:
+            sans_candidat.append(lieu["ville"])
+            continue
+        nouveaux = [
+            {"cout": etat["cout"] + ANCRE_COUX_ABSENCE, "ancres": etat["ancres"], "dernier": etat["dernier"]}
+            for etat in etats
+        ]
+        for candidat in candidats:
+            meilleur = None
+            for etat in etats:
+                dernier = etat["dernier"]
+                transition = 0.0
+                if dernier is not None:
+                    delta_officiel = lieu["km"] - dernier["km_officiel"]
+                    delta_gpx = candidat["km_gpx"] - dernier["km_gpx"]
+                    if delta_officiel <= 0 or delta_gpx <= 0:
+                        continue
+                    ratio_local = delta_gpx / delta_officiel
+                    transition = min(abs(ratio_local - ratio_global) * 8.0, 20.0)
+                attendu = lieu["km"] * ratio_global
+                cout = (etat["cout"] + candidat["distance_km"] + transition
+                        + abs(candidat["km_gpx"] - attendu) * 0.02)
+                if meilleur is None or cout < meilleur[0]:
+                    meilleur = (cout, etat)
+            if meilleur is None:
+                continue
+            cout, etat = meilleur
+            residu = candidat["km_gpx"] - lieu["km"] * ratio_global
+            if candidat["distance_km"] <= 3 and abs(residu) <= 5:
+                confiance = "élevée"
+            elif candidat["distance_km"] <= 7 and abs(residu) <= 15:
+                confiance = "moyenne"
+            else:
+                confiance = "faible"
+            ancre = {
+                "ville": lieu["ville"],
+                "page": lieu.get("page") or lieu["ville"],
+                "km_officiel": lieu["km"],
+                "km_gpx": candidat["km_gpx"],
+                "distance_km": candidat["distance_km"],
+                "residu_lineaire_km": residu,
+                "confiance": confiance,
+                "index": candidat["index"],
+            }
+            nouveaux.append({
+                "cout": cout,
+                "ancres": etat["ancres"] + [ancre],
+                "dernier": ancre,
+            })
+        dedupliques = {}
+        for etat in nouveaux:
+            dernier = etat["dernier"]
+            cle = dernier["index"] if dernier else None
+            if cle not in dedupliques or etat["cout"] < dedupliques[cle]["cout"]:
+                dedupliques[cle] = etat
+        etats = list(dedupliques.values())
+    meilleur = min(etats, key=lambda etat: etat["cout"])
+    ancres = meilleur["ancres"]
+    for lieu in lieux:
+        lieu["km_gpx"] = None
+    for ancre in ancres:
+        for lieu in lieux:
+            if (lieu["ville"] == ancre["ville"] and lieu["km"] == ancre["km_officiel"]
+                    and _coordonnees_lieu(lieu) is not None):
+                lieu["km_gpx"] = ancre["km_gpx"]
+                lieu["distance_gpx_km"] = ancre["distance_km"]
+                lieu["confiance_ancre"] = ancre["confiance"]
+                break
+    diagnostic = {
+        "ancres": ancres,
+        "lieux_sans_candidat": sans_candidat,
+        "lieux_sans_ancre": [
+            lieu["ville"] for lieu in lieux
+            if _coordonnees_lieu(lieu) is not None and lieu.get("km_gpx") is None
+        ],
+    }
+    return ancres, diagnostic
+
+
+def construire_recalage(points: list[Point], cum_gpx: list[float], lieux: list[dict],
+                        distance_officielle_km: float | None) -> RecalageKilometrage | None:
+    if not distance_officielle_km or distance_officielle_km <= 0 or not cum_gpx or cum_gpx[-1] <= 0:
+        return None
+    associes, diagnostic = associer_lieux_gpx(
+        lieux, points, cum_gpx, distance_officielle_km,
+    )
+    interieur = []
+    ecartees = []
+    for ancre in associes:
+        if not (0.05 < ancre["km_officiel"] < distance_officielle_km - 0.05
+                and 0.05 < ancre["km_gpx"] < cum_gpx[-1] - 0.05):
+            ecartees.append(ancre)
+        elif ancre["confiance"] == "faible" and abs(ancre["residu_lineaire_km"]) > 20:
+            ecartees.append(ancre)
+        else:
+            interieur.append(ancre)
+    brutes = [
+        {"ville": "Départ", "km_officiel": 0.0, "km_gpx": 0.0, "confiance": "extrémité"},
+        *sorted(interieur, key=lambda a: a["km_officiel"]),
+        {"ville": "Arrivée", "km_officiel": distance_officielle_km,
+         "km_gpx": cum_gpx[-1], "confiance": "extrémité"},
+    ]
+    ancres = []
+    for ancre in brutes:
+        if ancres and (ancre["km_officiel"] <= ancres[-1]["km_officiel"] + 1e-6
+                       or ancre["km_gpx"] <= ancres[-1]["km_gpx"] + 1e-6):
+            ecartees.append(ancre)
+            continue
+        ancres.append(ancre)
+    for i in range(1, len(ancres) - 1):
+        precedent, ancre, suivant = ancres[i - 1], ancres[i], ancres[i + 1]
+        span = suivant["km_gpx"] - precedent["km_gpx"]
+        if span > 0:
+            predit = precedent["km_officiel"] + (
+                (ancre["km_gpx"] - precedent["km_gpx"])
+                * (suivant["km_officiel"] - precedent["km_officiel"]) / span
+            )
+            ancre["residu_interpolation_km"] = ancre["km_officiel"] - predit
+    non_geocodes = [lieu["ville"] for lieu in lieux if _coordonnees_lieu(lieu) is None]
+    diagnostic.update({
+        "methode": "ancres_geographiees" if len(ancres) > 2 else "lineaire",
+        "distance_gpx_km": cum_gpx[-1],
+        "distance_officielle_km": distance_officielle_km,
+        "ratio_global": cum_gpx[-1] / distance_officielle_km,
+        "nb_lieux": len(lieux),
+        "nb_lieux_geocodes": sum(_coordonnees_lieu(lieu) is not None for lieu in lieux),
+        "nb_ancres_interieures": max(0, len(ancres) - 2),
+        "ancres_retenues": ancres,
+        "ancres_ecartees": ecartees,
+        "lieux_non_geocodes": non_geocodes,
+    })
+    return RecalageKilometrage(
+        ancres, cum_gpx[-1], distance_officielle_km,
+        diagnostic["methode"], diagnostic,
+    )
 
 
 def plus_longue_ligne_droite(tr: Trace, km0: float, km1: float, pas: float = 0.25,
@@ -1523,13 +1782,51 @@ def lieu_proche(lieux: list[dict], km: float, rayon: float = 3.0) -> dict | None
 # =============================================================================
 # Rédaction
 # =============================================================================
+def localisation_difficulte(c: Col, lieux: list[dict]) -> tuple[dict | None, str | None]:
+    if c.lat_sommet is None or c.lon_sommet is None:
+        lieu = lieu_proche(lieux, c.km_sommet)
+        return (lieu, "exact") if lieu else (None, None)
+    sommet = Point(c.lat_sommet, c.lon_sommet, None)
+    candidats = []
+    for lieu in lieux:
+        coordonnees = _coordonnees_lieu(lieu)
+        if coordonnees is None:
+            continue
+        distance = haversine_km(sommet, Point(coordonnees[0], coordonnees[1], None))
+        ecart_officiel = abs(c.km_sommet - lieu["km"])
+        ecart_gpx = (abs(c.km_sommet_gpx - lieu["km_gpx"])
+                     if c.km_sommet_gpx is not None and lieu.get("km_gpx") is not None else None)
+        if (distance <= LOCALISATION_GEO_MAX_KM and ecart_officiel <= LOCALISATION_KM_MAX
+                and (ecart_gpx is None or ecart_gpx <= LOCALISATION_KM_MAX)):
+            score = distance + 0.35 * ecart_officiel + (0.2 * ecart_gpx if ecart_gpx is not None else 0)
+            candidats.append((score, lieu, distance, ecart_officiel, ecart_gpx))
+    if not candidats:
+        return None, None
+    _, lieu, distance, ecart_officiel, ecart_gpx = min(candidats, key=lambda item: item[0])
+    if (distance <= 1.5 and ecart_officiel <= 2
+            and (ecart_gpx is None or ecart_gpx <= 2)):
+        return lieu, "exact"
+    if (distance <= 8 and ecart_officiel <= 5
+            and (ecart_gpx is None or ecart_gpx <= 5)):
+        return lieu, "alentours"
+    return None, None
+
+
+def _ou_difficulte(c: Col, lieux: list[dict]) -> str:
+    lieu, precision = localisation_difficulte(c, lieux)
+    if not lieu:
+        return ""
+    if precision == "alentours":
+        return f" aux alentours {ville_avec(lieu, 'de')}"
+    return f" {ville_avec(lieu, 'a')}"
+
+
 def decrire_cote(c: Col, lieux: list[dict], rang: str | None = None) -> str:
     mesure = f"{longueur_txt(c.longueur_km)} à {pourcent(c.pente_moyenne)}"
     km = f"km{NBSP}{c.km_sommet:.0f}"
+    ou = _ou_difficulte(c, lieux)
     if rang:
-        return f"{rang} ({km}) : {mesure}"
-    l = lieu_proche(lieux, c.km_sommet)
-    ou = f" {ville_avec(l, 'a')}" if l else ""
+        return f"{rang}{ou} ({km}) : {mesure}"
     return f"une côte{ou} ({km}) : {mesure}"
 
 
@@ -1537,12 +1834,12 @@ def decrire_grande(c: Col, lieux: list[dict]) -> str:
     """« Col X (km 101 : 13,2 km à 7,6 %, 1 004 m de dénivelé) », « à Laval (km … », « au km 60 (… »."""
     mesure = (f"{longueur_txt(c.longueur_km)} à {pourcent(c.pente_moyenne)}, "
               f"{fr(round(c.denivele_m), 0)}{NBSP}m de dénivelé")
-    l = lieu_proche(lieux, c.km_sommet)
     km = f"km{NBSP}{c.km_sommet:.0f}"
     if c.nom:
         return f"{c.nom} ({km} : {mesure})"
-    if l:
-        return f"{ville_avec(l, 'a')} ({km} : {mesure})"
+    ou = _ou_difficulte(c, lieux)
+    if ou:
+        return f"{ou.strip()} ({km} : {mesure})"
     return f"au {km} ({mesure})"
 
 
@@ -2114,6 +2411,7 @@ def presenter(chemin_gpx: str | None, fiche: dict, base: dict | None = None,
             ),
             "parties_km": [],
             "alertes": alertes,
+            "recalage": None,
         }
 
     points, waypoints = parse_gpx(chemin_gpx)
@@ -2130,6 +2428,18 @@ def presenter(chemin_gpx: str | None, fiche: dict, base: dict | None = None,
     typo_gpx, motifs = classifier_detail(a, type_force)
     typo_libre = classifier_detail(a, None)[0] if type_force else typo_gpx
     tr = Trace(points, waypoints)
+    recalage = construire_recalage(points, tr.cum_gpx, lieux, longueur)
+    if recalage:
+        recalage.appliquer_trace(tr)
+        recalage.appliquer_analyse(a)
+        if lieux and recalage.methode == "lineaire":
+            _warn("Recalage kilométrique linéaire : aucune ancre géographique intérieure fiable n'a été retenue.")
+    diagnostic_recalage = recalage.diagnostic if recalage else {
+        "methode": "gpx",
+        "distance_gpx_km": tr.cum_gpx[-1],
+        "distance_officielle_km": longueur or None,
+        "nb_ancres_interieures": 0,
+    }
 
     # --- type d'étape : la base l'emporte
     type_base = base.get("type_etape")
@@ -2162,8 +2472,11 @@ def presenter(chemin_gpx: str | None, fiche: dict, base: dict | None = None,
 
     # --- texte du parcours
     longueur = longueur or a.distance_km
-    montees = detecter_montees(points, waypoints, tr.cum, tr.eles, gain_min=COTE_GAIN_MIN_M,
-                               longueur_min=COTE_LONGUEUR_MIN_KM, ecarter_rampes=False)
+    montees = detecter_montees(points, waypoints, tr.cum_gpx, tr.eles, gain_min=COTE_GAIN_MIN_M,
+                               longueur_min=COTE_LONGUEUR_MIN_KM, ecarter_rampes=False,
+                               cum_gpx=tr.cum_gpx)
+    if recalage:
+        recalage.appliquer_montees(montees)
     parties = decouper(tr, lieux) if tr.longueur >= 2 * PARTIE_MIN_KM else [(0.0, tr.longueur)]
     texte_decoupage = phrase_decoupage(tr, parties, montees, lieux, fiche)
     blocs = [chapeau_parcours(
@@ -2184,6 +2497,7 @@ def presenter(chemin_gpx: str | None, fiche: dict, base: dict | None = None,
         "texte_detaille": "\n\n".join(b for b in blocs if b),
         "parties_km": [[round(k0, 1), round(k1, 1)] for k0, k1 in parties],
         "alertes": alertes,
+        "recalage": diagnostic_recalage,
     }
 
 
@@ -2206,23 +2520,350 @@ COLS_CARACTERISTIQUES = {
 DIAGNOSTIC: dict = {}   # dernier diagnostic de l'analyse du parcours (affiché à l'écran)
 
 
+def _norm_lieu(value) -> str:
+    texte = _clean(value).replace("œ", "oe").replace("Œ", "OE")
+    texte = re.sub(r"\([^)]*\)", " ", texte)
+    texte = _norm_txt(texte)
+    return re.sub(r"\s+", " ", re.sub(r"[^a-z0-9]+", " ", texte)).strip()
+
+
+def _alias_lieu(lieu: dict) -> set[str]:
+    valeurs = [lieu.get("ville", ""), lieu.get("page", "")]
+    alias = set()
+    for valeur in valeurs:
+        brut = _clean(valeur)
+        if not brut:
+            continue
+        m = _LIEN_WIKI.search(brut)
+        candidats = [brut]
+        if m:
+            candidats.extend([m.group(1), m.group(2) or m.group(1)])
+        for candidat in candidats:
+            normalise = _norm_lieu(candidat)
+            if normalise:
+                alias.add(normalise)
+    return alias
+
+
+def _resultat_geocodage(data: dict, statut: str, avertissement: str = "") -> dict | None:
+    centre = data.get("centre") or {}
+    coordonnees = centre.get("coordinates") or []
+    if len(coordonnees) < 2:
+        return None
+    try:
+        lon, lat = float(coordonnees[0]), float(coordonnees[1])
+    except (TypeError, ValueError):
+        return None
+    resultat = {
+        "lat": lat,
+        "lon": lon,
+        "nom_geocodage": _clean(data.get("nom")),
+        "code_geocodage": _clean(data.get("code")),
+        "source_geocodage": "geo.api.gouv.fr",
+        "statut_geocodage": statut,
+    }
+    if avertissement:
+        resultat["avertissement_geocodage"] = avertissement
+    return resultat
+
+
+def _noms_recherche_lieu(lieu: dict) -> list[str]:
+    noms = {}
+    for valeur in (lieu.get("ville", ""), lieu.get("page", "")):
+        brut = _clean(valeur)
+        if not brut:
+            continue
+        candidats = [re.sub(r"\([^)]*\)", "", brut).strip(), brut]
+        m = _LIEN_WIKI.search(brut)
+        if m:
+            candidats.extend([m.group(1), m.group(2) or m.group(1)])
+        for candidat in candidats:
+            candidat = candidat.replace("_", " ").strip()
+            normalise = _norm_lieu(candidat)
+            if normalise and normalise not in noms:
+                noms[normalise] = candidat
+    return list(noms.values())
+
+
+def _distance_minimum_trace(data: dict, points: list[Point] | None) -> float:
+    if not points:
+        return 0.0
+    centre = (data.get("centre") or {}).get("coordinates") or []
+    if len(centre) < 2:
+        return math.inf
+    try:
+        point = Point(float(centre[1]), float(centre[0]), None)
+    except (TypeError, ValueError):
+        return math.inf
+    return min(haversine_km(point, p) for p in points)
+
+
+def _geocoder_lieu_geo(lieu: dict, telechargeur, points: list[Point] | None = None) -> dict | None:
+    alias = _alias_lieu(lieu)
+    brut_code = _clean(lieu.get("code_insee"))
+    code = brut_code[:-2] if re.fullmatch(r"\d{5}\.0", brut_code) else brut_code
+    code = code if re.fullmatch(r"\d{5}", code) else ""
+    divergence = None
+    erreur_code = None
+    if code:
+        url = f"https://geo.api.gouv.fr/communes/{code}?fields=nom,code,centre"
+        try:
+            data = json.loads(telechargeur(url).decode("utf-8"))
+            if data and _norm_lieu(data.get("nom")) in alias:
+                return _resultat_geocodage(data, "code_insee_valide")
+            divergence = data or None
+        except Exception as erreur:
+            erreur_code = erreur
+    nom = _clean(lieu.get("ville"))
+    correspondances = {}
+    for nom_recherche in _noms_recherche_lieu(lieu):
+        url = ("https://geo.api.gouv.fr/communes?nom=" + quote(nom_recherche, safe="")
+               + "&fields=nom,code,centre&boost=population&limit=100")
+        try:
+            donnees = json.loads(telechargeur(url).decode("utf-8"))
+        except Exception:
+            continue
+        if not isinstance(donnees, list):
+            continue
+        for data in donnees:
+            if _norm_lieu(data.get("nom")) in alias:
+                cle = (_clean(data.get("code")), _norm_lieu(data.get("nom")))
+                correspondances[cle] = data
+    if not correspondances:
+        return None
+    candidats = list(correspondances.values())
+    if points:
+        candidats.sort(key=lambda data: _distance_minimum_trace(data, points))
+    else:
+        candidats.sort(key=lambda data: _norm_lieu(data.get("nom")) != _norm_lieu(nom))
+    data = candidats[0]
+    distance_trace = _distance_minimum_trace(data, points) if points else None
+    if divergence:
+        avertissement = (
+            f"{nom} : le code INSEE {code} de la BDD correspond à "
+            f"{_clean(divergence.get('nom'))} ({code}) ; coordonnées retenues pour "
+            f"{_clean(data.get('nom'))} ({_clean(data.get('code'))}) d'après le nom"
+        )
+        statut = "nom_apres_divergence_code"
+    elif erreur_code:
+        avertissement = ""
+        statut = "nom_apres_erreur_code"
+    else:
+        avertissement = ""
+        statut = "nom_seul" if not code else "nom"
+    if points and len(candidats) > 1:
+        statut += "_et_trace"
+    resultat = _resultat_geocodage(data, statut, avertissement)
+    if resultat and distance_trace is not None:
+        resultat["distance_trace_km"] = distance_trace
+    return resultat
+
+
+def _geocoder_wikidata(lieu: dict, telechargeur, points: list[Point]) -> dict | None:
+    alias = _alias_lieu(lieu)
+    trouves = {}
+    for nom in _noms_recherche_lieu(lieu):
+        url = ("https://www.wikidata.org/w/api.php?action=wbsearchentities&search="
+               + quote(nom, safe="") + "&language=fr&format=json&limit=10&type=item")
+        try:
+            donnees = json.loads(telechargeur(url).decode("utf-8"))
+        except Exception:
+            continue
+        for item in donnees.get("search", []):
+            qid = _clean(item.get("id"))
+            if not qid:
+                continue
+            libelle = _clean(item.get("label"))
+            noms = [libelle, *item.get("aliases", [])]
+            if not any(_norm_lieu(nom_item) in alias for nom_item in noms):
+                continue
+            priorite = 0 if _norm_lieu(libelle) in alias else 1
+            if qid not in trouves or priorite < trouves[qid][0]:
+                trouves[qid] = (priorite, item)
+    if not trouves:
+        return None
+    candidats = []
+    elements = list(trouves.items())
+    for debut in range(0, len(elements), 20):
+        groupe = elements[debut:debut + 20]
+        ids = "|".join(qid for qid, _ in groupe)
+        url = ("https://www.wikidata.org/w/api.php?action=wbgetentities&ids="
+               + quote(ids, safe="|")
+               + "&props=claims|labels&languages=fr|en&format=json")
+        try:
+            entites = json.loads(telechargeur(url).decode("utf-8")).get("entities", {})
+        except Exception:
+            continue
+        for qid, (priorite, item) in groupe:
+            entite = entites.get(qid) or {}
+            claims = entite.get("claims", {})
+            coordonnees = claims.get("P625") or []
+            if not coordonnees:
+                continue
+            try:
+                valeur = coordonnees[0]["mainsnak"]["datavalue"]["value"]
+                lat = float(valeur["latitude"])
+                lon = float(valeur["longitude"])
+            except (KeyError, IndexError, TypeError, ValueError):
+                continue
+            if valeur.get("globe") and not valeur["globe"].endswith("/Q2"):
+                continue
+            labels = entite.get("labels", {})
+            nom = _clean((labels.get("fr") or labels.get("en") or {}).get("value")) or _clean(item.get("label"))
+            point = Point(lat, lon, None)
+            distance = min(haversine_km(point, p) for p in points) if points else 0.0
+            code_claims = claims.get("P374") or []
+            code = ""
+            if code_claims:
+                code = _clean(code_claims[0].get("mainsnak", {}).get("datavalue", {}).get("value"))
+            candidats.append((priorite, distance, {
+                "lat": lat,
+                "lon": lon,
+                "nom_geocodage": nom,
+                "code_geocodage": code,
+                "qid_wikidata": qid,
+                "source_geocodage": "wikidata.org",
+                "statut_geocodage": "wikidata_et_trace" if points else "wikidata",
+                "distance_trace_km": distance,
+            }))
+    if not candidats:
+        return None
+    return min(candidats, key=lambda candidat: (candidat[0], candidat[1]))[2]
+
+
+def _geocoder_lieu(lieu: dict, telechargeur, points: list[Point] | None = None) -> dict | None:
+    resultat = _geocoder_lieu_geo(lieu, telechargeur, points)
+    if not points:
+        return resultat
+    distance = resultat.get("distance_trace_km") if resultat else None
+    if distance is None and resultat:
+        distance = _distance_minimum_trace({
+            "centre": {"coordinates": [resultat["lon"], resultat["lat"]]},
+        }, points)
+    if resultat and distance is not None and distance <= GEOCODAGE_RAYON_KM:
+        return resultat
+    secours = _geocoder_wikidata(lieu, telechargeur, points)
+    if secours and (not resultat or distance is None
+                    or secours.get("distance_trace_km", math.inf) < distance):
+        if resultat and resultat.get("avertissement_geocodage"):
+            secours["avertissement_geocodage"] = (
+                resultat["avertissement_geocodage"]
+                + f" ; coordonnées finales : {secours.get('nom_geocodage')} via Wikidata"
+            )
+        return secours
+    return resultat or secours
+
+
+def _telecharger_avec_reessai(telechargeur, url: str) -> bytes:
+    for tentative in range(3):
+        try:
+            return telechargeur(url)
+        except Exception as erreur:
+            code = getattr(erreur, "code", None)
+            if code != 429 and not (isinstance(code, int) and 500 <= code < 600):
+                raise
+            if tentative == 2:
+                raise
+            time.sleep(2 ** tentative)
+    raise RuntimeError("téléchargement impossible")
+
+
+def _signature_trace(points: list[Point] | None) -> str:
+    if not points:
+        return "sans_trace"
+    return (f"{min(p.lat for p in points):.2f},{min(p.lon for p in points):.2f},"
+            f"{max(p.lat for p in points):.2f},{max(p.lon for p in points):.2f},{len(points)}")
+
+
+def geocoder_lieux(lieux: list[dict], cache_path=None, telechargeur=None,
+                   points: list[Point] | None = None) -> tuple[list[dict], dict]:
+    chemin = Path(cache_path) if cache_path is not None else DOSSIER_CACHE / "geocodage_lieux.json"
+    try:
+        cache = json.loads(chemin.read_text(encoding="utf-8"))
+        if not isinstance(cache, dict):
+            cache = {}
+    except (OSError, ValueError):
+        cache = {}
+    telechargeur_base = telechargeur or (lambda url: _telecharger(url, timeout=15))
+
+    def appel(url):
+        return _telecharger_avec_reessai(telechargeur_base, url)
+
+    copies = [dict(lieu) for lieu in lieux]
+    signature = _signature_trace(points)
+    cles = [
+        "|".join(["v3", signature, _clean(lieu.get("code_insee")),
+                   _norm_lieu(lieu.get("ville")), _norm_lieu(lieu.get("page"))])
+        for lieu in copies
+    ]
+    modifie = False
+
+    def resoudre(i):
+        if cles[i] in cache:
+            return i, cache[cles[i]], False
+        try:
+            resultat = _geocoder_lieu(copies[i], appel, points)
+        except Exception:
+            resultat = None
+        return i, resultat, True
+
+    with ThreadPoolExecutor(max_workers=min(3, max(1, len(copies)))) as pool:
+        resultats = list(pool.map(resoudre, range(len(copies))))
+    avertissements = []
+    for i, resultat, nouveau in resultats:
+        if resultat:
+            copies[i].update(resultat)
+            if nouveau and "erreur" not in resultat.get("statut_geocodage", ""):
+                cache[cles[i]] = resultat
+                modifie = True
+        if resultat and resultat.get("avertissement_geocodage"):
+            avertissements.append(resultat["avertissement_geocodage"])
+    if modifie:
+        try:
+            chemin.parent.mkdir(parents=True, exist_ok=True)
+            temporaire = chemin.with_suffix(chemin.suffix + ".tmp")
+            temporaire.write_text(json.dumps(cache, ensure_ascii=False, indent=2), encoding="utf-8")
+            temporaire.replace(chemin)
+        except OSError as erreur:
+            _warn(f"Cache de géocodage non enregistré : {erreur}")
+    for avertissement in avertissements:
+        _warn(avertissement)
+    non_resolus = [lieu["ville"] for lieu in copies if _coordonnees_lieu(lieu) is None]
+    if non_resolus:
+        _warn("Géocodage non résolu pour : " + ", ".join(non_resolus)
+              + " ; repli sur le recalage linéaire pour ces lieux.")
+    diagnostic = {
+        "source": "geo.api.gouv.fr et Wikidata",
+        "nb_lieux": len(copies),
+        "nb_geocodes": len(copies) - len(non_resolus),
+        "lieux_non_resolus": non_resolus,
+        "avertissements": avertissements,
+    }
+    return copies, diagnostic
+
+
 def get_tous_lieux_for_stage(df: pd.DataFrame, id_etape: str) -> list:
-    """Tous les lieux traversés avec leur kilométrage (feuille #3), dans l'ordre du parcours.
-    Chaque lieu : {km, ville (nom de la commune), page (article Wikipédia), intro (coché pour l'intro)}."""
+    """Lieux traversés et km officiels (feuille #3), dans l'ordre du parcours.
+    Chaque lieu contient aussi son article Wikipédia, son code INSEE et son indicateur d'intro.
+    Les doublons exacts sont retirés, pas les passages répétés à des km différents."""
     id_etape = normalize_id(id_etape)
     subset = df[df["{{id.étape}}"] == id_etape]
     lieux, vus = [], set()
     for _, r in subset.iterrows():
         m = re.search(r"\d+(?:[.,]\d+)?", _get(r, "{{kilometrage}}"))
         commune = _get(r, "{{nom.commune}}") or _get(r, "{{lieu.passage}}")
-        if not m or not commune or commune in vus:
+        if not m or not commune:
             continue
-        vus.add(commune)
+        km = float(m.group(0).replace(",", "."))
+        if (commune, km) in vus:
+            continue
+        vus.add((commune, km))
         lieux.append({
-            "km": float(m.group(0).replace(",", ".")),
+            "km": km,
             "ville": commune,
             "page": _get(r, "{{article.wikipédia.lieu.traversee}}") or commune,
             "intro": _is_checked(_get(r, "{{selection.lieu.intro}}")),
+            "code_insee": _get(r, "{{code.insee.commune}}"),
         })
     return sorted(lieux, key=lambda l: l["km"])
 
@@ -2484,6 +3125,24 @@ def preparer_parcours(row, df_etapes, df_lieux, id_etape: str, gpx_override=None
     else:
         chemin, raison = chercher_gpx(row)
 
+    diagnostic_geocodage = {
+        "source": "geo.api.gouv.fr et Wikidata",
+        "nb_lieux": len(fiche.get("lieux", [])),
+        "nb_geocodes": 0,
+        "lieux_non_resolus": [],
+        "avertissements": [],
+    }
+    if chemin is not None and fiche.get("lieux"):
+        try:
+            points_geocodage = parse_gpx(str(chemin))[0]
+        except Exception:
+            points_geocodage = None
+        try:
+            fiche["lieux"], diagnostic_geocodage = geocoder_lieux(
+                fiche["lieux"], points=points_geocodage,
+            )
+        except Exception as erreur:
+            _warn(f"Géocodage impossible ({erreur}) ; recalage linéaire utilisé.")
     res = None
     if chemin is not None:
         try:
@@ -2498,6 +3157,7 @@ def preparer_parcours(row, df_etapes, df_lieux, id_etape: str, gpx_override=None
     res["gpx"] = str(chemin) if chemin else None
     res["raison_sans_gpx"] = "" if chemin else raison
     res["base"] = base
+    res["geocodage"] = diagnostic_geocodage
     DIAGNOSTIC.clear()
     DIAGNOSTIC.update(res)
     return res
@@ -2552,3 +3212,13 @@ def afficher_valeurs_pour_la_base() -> None:
         print("Motifs du classement GPX :")
         for m in d["motifs"]:
             print(f"  · {m}")
+    recalage = d.get("recalage")
+    if recalage:
+        methode = "ancres géographiques" if recalage.get("methode") == "ancres_geographiees" else recalage.get("methode")
+        print("--- Recalage des kilométrages ---")
+        print(f"Méthode : {methode} ; ancres intérieures : {recalage.get('nb_ancres_interieures', 0)}")
+        distance_gpx = recalage.get("distance_gpx_km")
+        distance_officielle = recalage.get("distance_officielle_km")
+        texte_gpx = f"{fr(distance_gpx)}{NBSP}km" if distance_gpx is not None else "inconnue"
+        texte_officiel = f"{fr(distance_officielle)}{NBSP}km" if distance_officielle is not None else "inconnue"
+        print(f"Distance GPX : {texte_gpx} ; distance officielle : {texte_officiel}")
