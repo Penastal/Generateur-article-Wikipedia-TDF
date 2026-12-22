@@ -223,18 +223,18 @@ def generer_svg_tour(profil: dict) -> str:
         depart = marqueur["type"] == "depart"
         x = gauche if depart else droite
         ancrage = "start" if depart else "end"
-        lignes = _lignes_nom(marqueur["nom"], 30, 2)
-        y = 34
+        lignes = _lignes_nom(marqueur["nom"], 20, 2)
+        y = 42
         for ligne_nom in lignes:
-            svg.append(_texte(x, y, ligne_nom, 30, poids=700, ancrage=ancrage))
-            y += 30
-        y -= 6
-        svg.append(_texte(x, y, f"{round(marqueur['altitude'])} m", 16,
+            svg.append(_texte(x, y, ligne_nom, 40, poids=900, ancrage=ancrage))
+            y += 42
+        y -= 20
+        svg.append(_texte(x, y, f"{round(marqueur['altitude'])} m", 24,
                           fill="#444444", ancrage=ancrage))
         if depart:
-            svg.append(_image_icone("depart", x, y + 12))
+            svg.append(_image_icone("depart", x, y + 8))
         else:
-            svg.append(_image_icone("arrivee", x - LARGEUR_PICTO, y + 12))
+            svg.append(_image_icone("arrivee", x - LARGEUR_PICTO, y + 8))
 
     for etiquette in etiquettes:
         marqueur = etiquette["marqueur"]

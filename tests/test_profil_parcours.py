@@ -100,8 +100,8 @@ class ProfilParcoursTest(unittest.TestCase):
         self.assertIn("VILLE ÉTAPE", texte_vertical)
         self.assertNotIn("VILLE DÉPART", texte_vertical)
         self.assertNotIn("VILLE ARRIVÉE", texte_vertical)
-        self.assertEqual(textes_par_contenu["VILLE DÉPART"][0].attrib["font-weight"], "700")
-        self.assertEqual(textes_par_contenu["VILLE ARRIVÉE"][0].attrib["font-weight"], "700")
+        self.assertEqual(textes_par_contenu["VILLE DÉPART"][0].attrib["font-weight"], "900")
+        self.assertEqual(textes_par_contenu["VILLE ARRIVÉE"][0].attrib["font-weight"], "900")
         self.assertEqual(textes_par_contenu["VILLE ÉTAPE"][0].attrib["font-weight"], "400")
         self.assertTrue(all(
             texte.attrib["font-weight"] == "400"
@@ -141,15 +141,28 @@ class ProfilParcoursTest(unittest.TestCase):
             texte_altitude = next(
                 texte for texte in textes if "".join(texte.itertext()) == altitude
             )
-            self.assertEqual(texte_nom.attrib["font-size"], "30")
-            self.assertEqual(texte_nom.attrib["font-weight"], "700")
-            self.assertEqual(texte_altitude.attrib["font-size"], "16")
-            self.assertLess(
-                float(texte_altitude.attrib["y"]) - float(texte_nom.attrib["y"]), 26,
+            self.assertEqual(texte_nom.attrib["font-size"], "40")
+            self.assertEqual(texte_nom.attrib["font-weight"], "900")
+            self.assertEqual(texte_altitude.attrib["font-size"], "24")
+            self.assertEqual(
+                float(texte_altitude.attrib["y"]) - float(texte_nom.attrib["y"]), 22,
             )
-            self.assertLess(
-                float(image.attrib["y"]) - float(texte_altitude.attrib["y"]), 14,
+            self.assertEqual(
+                float(image.attrib["y"]) - float(texte_altitude.attrib["y"]), 8,
             )
+
+    def test_les_noms_long_des_extremites_sont_reenroules_sans_depassement(self):
+        profil = construire_profil(self._points(), [], [], self._fiche())
+        profil["marqueurs"][0]["nom"] = "Une très longue commune de départ"
+        profil["marqueurs"][-1]["nom"] = "Une très longue commune d’arrivée"
+        root = ET.fromstring(generer_svg(profil))
+        lignes = [
+            element for element in root.iter()
+            if element.tag.endswith("text") and element.attrib.get("font-size") == "40"
+        ]
+        self.assertEqual(len(lignes), 4)
+        for ligne in lignes:
+            self.assertLessEqual(len("".join(ligne.itertext())), 20)
 
     def test_deux_localites_proches_utilisent_un_decroche_plein(self):
         profil = construire_profil(self._points(), [], [], self._fiche())
