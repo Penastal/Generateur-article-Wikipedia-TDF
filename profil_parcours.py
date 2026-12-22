@@ -39,11 +39,19 @@ def _nom_lieu(lieu: dict) -> str:
     )
 
 
-def _est_nom_col(lieu: dict) -> bool:
-    return any(
-        _contient_nom_col(str(lieu.get(champ) or ""))
-        for champ in ("lieu_passage", "ville")
+def _est_col(lieu: dict) -> bool:
+    return bool(lieu.get("col_montagne"))
+
+
+def _categorie_col(lieu: dict | None) -> str:
+    categorie = _norm_txt((lieu or {}).get("categorie_col"))
+    if categorie in ("hc", "h.c.", "hors categorie", "hors-categorie"):
+        return "HC"
+    correspondance = re.fullmatch(
+        r"(?:categorie\s+)?([1-4])(?:\.0|er|ere|eme|e|re|de)?(?:\s+categorie)?",
+        categorie,
     )
+    return correspondance.group(1) if correspondance else ""
 
 
 def _altitude_a_km(trace: Trace, km: float) -> float:
@@ -69,7 +77,7 @@ def _marqueur(trace: Trace, km: float, nom: str, type_lieu: str, detail: str = "
 
 def _selectionner_lieux_principaux(lieux: list[dict]) -> tuple[list[dict], str]:
     selectionnes = [
-        lieu for lieu in lieux if lieu.get("carte") and not _est_nom_col(lieu)
+        lieu for lieu in lieux if lieu.get("carte") and not _est_col(lieu)
     ]
     if selectionnes:
         return selectionnes, "selection_lieux_carte"
@@ -127,7 +135,7 @@ def construire_profil(points: list[Point], waypoints: list[dict], lieux: list[di
             continue
         marqueurs.append(_marqueur(trace, float(lieu["km_gpx"]), _nom_lieu(lieu), "lieu"))
 
-    lieux_cols = [lieu for lieu in lieux if _est_nom_col(lieu)]
+    lieux_cols = [lieu for lieu in lieux if _est_col(lieu)]
     montees = detecter_montees(
         points, waypoints, trace.cum_gpx, trace.eles,
         gain_min=COTE_GAIN_MIN_M,
@@ -149,6 +157,7 @@ def construire_profil(points: list[Point], waypoints: list[dict], lieux: list[di
         detail = f"{longueur_txt(col.longueur_km)} à {pourcent(col.pente_moyenne)}"
         marqueur = _marqueur(trace, col.km_sommet, nom, "col", detail)
         marqueur["altitude"] = float(col.alt_sommet)
+        marqueur["categorie_col"] = _categorie_col(lieu_col)
         marqueurs.append(marqueur)
 
     cols_non_associes = [

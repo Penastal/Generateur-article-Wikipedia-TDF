@@ -741,6 +741,8 @@ class MoteurCommunTest(unittest.TestCase):
             "{{article.wikipédia.lieu.traversee}}": ["Boucle", "Boucle", "Boucle"],
             "{{selection.lieu.intro}}": ["", "", ""],
             "{{selection.lieux.carte}}": ["TRUE", "", "FALSE"],
+            "{{col.montagne}}": ["TRUE", "", "FALSE"],
+            "{{categorie.col}}": ["HC", "", "4"],
             "{{code.insee.commune}}": ["12345", "12345", "12345"],
         }
         lieux = moteur.get_tous_lieux_for_stage(pd.DataFrame(colonnes), "0602")
@@ -748,6 +750,10 @@ class MoteurCommunTest(unittest.TestCase):
         self.assertEqual(lieux[0]["code_insee"], "12345")
         self.assertTrue(lieux[0]["carte"])
         self.assertFalse(lieux[1]["carte"])
+        self.assertTrue(lieux[0]["col_montagne"])
+        self.assertEqual(lieux[0]["categorie_col"], "HC")
+        self.assertFalse(lieux[1]["col_montagne"])
+        self.assertEqual(lieux[1]["categorie_col"], "4")
 
     @staticmethod
     def _fiche():

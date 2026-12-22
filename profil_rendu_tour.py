@@ -14,7 +14,7 @@ JAUNE_TDF = "#FFC61E"
 ORANGE_RELIEF = "#D5A800"
 PIXELS_PAR_100M = 25
 GRADUATION_ALTITUDE_M = 100
-POLICE = "Helvetica, Arial, sans-serif"
+POLICE = "Univers Condensed, Arial, Helvetica, sans-serif"
 HAUTEUR_BANDEAU_KM = 42
 TAILLE_KM = 14
 DOSSIER_ICONES = Path(__file__).resolve().parent / "icones"
@@ -74,13 +74,13 @@ def _nom_vertical(nom: str, maximum: int = 36) -> str:
 
 def _image_icone(nom: str, x: float, y: float) -> str:
     donnees = base64.b64encode((DOSSIER_ICONES / f"{nom}.png").read_bytes()).decode("ascii")
-    return (f'<image x="{_coordonnees(x)}" y="{_coordonnees(y)}" width="33" height="33" '
+    return (f'<image x="{_coordonnees(x)}" y="{_coordonnees(y)}" width="36" height="23.5" '
             f'xlink:href="data:image/png;base64,{donnees}"/>')
 
 
-def _drapeau_col(x: float, y: float) -> str:
-    return (f'<path d="M{_coordonnees(x)} {_coordonnees(y)} l24 5 -8 15 -16 -5 Z" '
-            'fill="#D71920"/>')
+def _image_col(categorie: str, x: float, y: float) -> str:
+    nom = categorie if categorie in ("HC", "1", "2", "3", "4") else "Montagne"
+    return _image_icone(nom, x, y)
 
 
 def _etiquettes(marqueurs: list[dict], x_km, y_altitude, gauche: float, droite: float):
@@ -113,8 +113,10 @@ def _etiquettes(marqueurs: list[dict], x_km, y_altitude, gauche: float, droite: 
                 "nom": nom,
                 "altitude": altitude,
                 "offset_nom": offset_nom,
-                "gauche": label_x - 16,
-                "droite": label_x + (22 if detail else 6),
+                "gauche": label_x - (20 if marqueur["type"] == "col" else 16),
+                "droite": label_x + (
+                    22 if detail else (20 if marqueur["type"] == "col" else 6)
+                ),
                 "haut": label_y - longueur,
                 "bas": label_y + 4,
             }
@@ -222,7 +224,7 @@ def generer_svg_tour(profil: dict) -> str:
         if depart:
             svg.append(_image_icone("depart", x, y + 14))
         else:
-            svg.append(_image_icone("arrivee", x - 33, y + 14))
+            svg.append(_image_icone("arrivee", x - 36, y + 14))
 
     for etiquette in etiquettes:
         marqueur = etiquette["marqueur"]
@@ -246,7 +248,9 @@ def generer_svg_tour(profil: dict) -> str:
         svg.append(f'<path class="liaison-point" d="{liaison}" fill="none" stroke="{couleur}" '
                    'stroke-width="1.2" stroke-dasharray="4 4"/>')
         if marqueur["type"] == "col":
-            svg.append(_drapeau_col(x, label_y + 4))
+            svg.append(_image_col(
+                str(marqueur.get("categorie_col") or ""), label_x - 18, label_y + 4,
+            ))
         svg.append(f'<g transform="translate({_coordonnees(label_x)} {_coordonnees(label_y)}) rotate(-90)">')
         svg.append(_texte(0, 0, etiquette["altitude"], 12, poids=400))
         svg.append(_texte(etiquette["offset_nom"], 0, etiquette["nom"], 13, poids=400))

@@ -1,3 +1,4 @@
+import base64
 import tempfile
 import unittest
 import xml.etree.ElementTree as ET
@@ -89,8 +90,8 @@ class ProfilParcoursTest(unittest.TestCase):
             if element.attrib.get("id") in {"crochet-gauche", "crochet-droit"}
         ]
         self.assertIn("#FFC61E", svg)
-        self.assertIn('font-family="Helvetica, Arial, sans-serif"', svg)
-        self.assertNotIn("Univers Condensed", svg)
+        self.assertIn('font-family="Univers Condensed, Arial, Helvetica, sans-serif"', svg)
+        self.assertNotIn('font-family="Helvetica, Arial, sans-serif"', svg)
         self.assertNotIn("Eurostyle", svg)
         self.assertIn("VILLE DÉPART", svg)
         self.assertIn("VILLE ARRIVÉE", svg)
@@ -110,6 +111,8 @@ class ProfilParcoursTest(unittest.TestCase):
         for image in images:
             href = image.attrib["{http://www.w3.org/1999/xlink}href"]
             self.assertTrue(href.startswith("data:image/png;base64,"))
+            self.assertEqual(image.attrib["width"], "36")
+            self.assertEqual(image.attrib["height"], "23.5")
         self.assertEqual(len(crochets), 2)
         self.assertTrue(all(crochet.attrib["stroke"] == "#C8C8C8" for crochet in crochets))
         self.assertNotIn("<circle", svg)
@@ -227,16 +230,82 @@ class ProfilParcoursTest(unittest.TestCase):
         )
         lieux = [{
             "km": 38, "ville": "Col du Test", "lieu_passage": "Le Test",
-            "intro": False, "lat": points[index].lat, "lon": points[index].lon,
+            "intro": False, "col_montagne": True, "categorie_col": "HC",
+            "lat": points[index].lat, "lon": points[index].lon,
         }]
         with mock.patch.object(profil_module, "detecter_montees", return_value=[col]):
             profil = construire_profil(points, [], lieux, self._fiche())
         marqueurs_col = [m for m in profil["marqueurs"] if m["type"] == "col"]
         self.assertEqual(len(marqueurs_col), 1)
         self.assertEqual(marqueurs_col[0]["nom"], "Col du Test")
+        self.assertEqual(marqueurs_col[0]["categorie_col"], "HC")
         self.assertAlmostEqual(marqueurs_col[0]["km"], km_sommet)
         self.assertEqual(profil["diagnostic"]["cols_sans_nom_bdd"], [])
         self.assertEqual(profil["diagnostic"]["cols_bdd_non_associes"], [])
+
+    def test_le_champ_col_montagne_identifie_les_cols_sans_le_nom(self):
+        lieux = [
+            {
+                "ville": "Col sans indicateur", "lieu_passage": "",
+                "carte": True, "col_montagne": False,
+            },
+            {
+                "ville": "Lieu ordinaire", "lieu_passage": "",
+                "carte": True, "col_montagne": True,
+            },
+        ]
+        selection, _ = profil_module._selectionner_lieux_principaux(lieux)
+        self.assertEqual([lieu["ville"] for lieu in selection], ["Col sans indicateur"])
+
+    def test_les_categories_de_col_sont_normalisees(self):
+        cas = (
+            ("HC", "HC"),
+            ("hors catégorie", "HC"),
+            ("H.C.", "HC"),
+            ("1", "1"),
+            ("2.0", "2"),
+            ("categorie 2", "2"),
+            ("1ère catégorie", "1"),
+            ("3e catégorie", "3"),
+            ("3eme categorie", "3"),
+            ("4", "4"),
+            ("", ""),
+            ("non catégorisé", ""),
+            (None, ""),
+        )
+        for brut, attendu in cas:
+            with self.subTest(categorie=brut):
+                self.assertEqual(
+                    profil_module._categorie_col({"categorie_col": brut}), attendu,
+                )
+
+    def test_chaque_categorie_de_col_utilise_son_pictogramme(self):
+        profil = construire_profil(self._points(), [], [], self._fiche())
+        distance = profil["trace"].longueur
+        categories = ("HC", "1", "2", "3", "4", "", "inconnue")
+        noms_fichiers = ("HC", "1", "2", "3", "4", "Montagne", "Montagne")
+        for index, categorie in enumerate(categories, start=1):
+            profil["marqueurs"].append({
+                "km": distance * index / (len(categories) + 1),
+                "altitude": 100,
+                "nom": f"Col {index}",
+                "type": "col",
+                "detail": "",
+                "categorie_col": categorie,
+            })
+        root = ET.fromstring(generer_svg(profil))
+        hrefs = [
+            element.attrib["{http://www.w3.org/1999/xlink}href"]
+            for element in root.iter() if element.tag.endswith("image")
+        ]
+        for nom in dict.fromkeys(noms_fichiers):
+            donnees = base64.b64encode(
+                (Path(__file__).resolve().parents[1] / "icones" / f"{nom}.png").read_bytes(),
+            ).decode("ascii")
+            self.assertEqual(
+                hrefs.count(f"data:image/png;base64,{donnees}"),
+                noms_fichiers.count(nom),
+            )
 
     def test_une_arrivee_au_sommet_conserve_le_col_et_l_arrivee(self):
         points = self._points()
