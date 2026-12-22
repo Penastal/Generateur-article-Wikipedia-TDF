@@ -204,21 +204,80 @@ class ProfilParcoursTest(unittest.TestCase):
         self.assertEqual(len(list(groupe)), len(lignes))
         self.assertNotIn("#D9D9D9", svg)
 
-    def test_les_graduations_de_100_m_ont_toujours_la_meme_hauteur(self):
+    def test_le_zero_est_au_bandeau_et_les_graduations_sont_compactees(self):
         plat = calculer_mise_en_page([15, 168])
         montagne = calculer_mise_en_page([500, 2600])
         for mise_en_page in (plat, montagne):
             self.assertEqual(mise_en_page["pas_altitude"], 100)
-            self.assertEqual(mise_en_page["pixels_par_100m"], 25)
-            y_bas = altitude_vers_y(mise_en_page["y_min"], mise_en_page["y_min"], mise_en_page["bas"])
-            y_haut = altitude_vers_y(
-                mise_en_page["y_min"] + 100, mise_en_page["y_min"], mise_en_page["bas"],
-            )
-            self.assertEqual(y_bas - y_haut, 25)
+            self.assertEqual(mise_en_page["pixels_par_100m"], 12)
+            self.assertEqual(mise_en_page["y_min"], 0)
+            y_bas = altitude_vers_y(0, mise_en_page["y_min"], mise_en_page["bas"])
+            y_haut = altitude_vers_y(100, mise_en_page["y_min"], mise_en_page["bas"])
+            self.assertEqual(y_bas, mise_en_page["bas"])
+            self.assertEqual(y_bas - y_haut, 12)
         self.assertEqual(plat["bas"], 600)
         self.assertGreater(montagne["hauteur"], plat["hauteur"])
 
-    def test_un_nom_de_col_de_la_bdd_est_associe_au_sommet_gpx(self):
+    def test_le_zero_altitude_est_aligne_sur_le_bandeau_noir(self):
+        points = [
+            moteur.Point(45, 6 + i * 0.01, 500 + i * 10)
+            for i in range(101)
+        ]
+        with mock.patch.object(profil_module, "detecter_montees", return_value=[]):
+            profil = construire_profil(points, [], [], self._fiche())
+        root = ET.fromstring(generer_svg(profil))
+        bandeau = next(
+            element for element in root.iter()
+            if element.tag.endswith("rect") and element.attrib.get("fill") == "#111111"
+        )
+        bas = float(bandeau.attrib["y"])
+        textes = [element for element in root.iter() if element.tag.endswith("text")]
+        zero = next(
+            texte for texte in textes
+            if "".join(texte.itertext()) == "0" and float(texte.attrib["x"]) == 88
+        )
+        self.assertEqual(float(zero.attrib["y"]), bas + 28)
+        self.assertFalse(any("".join(texte.itertext()) == "0 m" for texte in textes))
+        groupe = next(
+            element for element in root.iter()
+            if element.attrib.get("id") == "graduations-altitude"
+        )
+        self.assertTrue(any(
+            float(ligne.attrib["y1"]) == bas
+            for ligne in list(groupe) if ligne.tag.endswith("line")
+        ))
+
+    def test_le_pictogramme_est_au_dessus_de_l_etiquette_du_col(self):
+        profil = construire_profil(self._points(), [], [], self._fiche())
+        profil["marqueurs"].append({
+            "km": profil["trace"].longueur / 2,
+            "altitude": 100,
+            "nom": "Col du Test",
+            "type": "col",
+            "detail": "",
+            "categorie_col": "HC",
+        })
+        root = ET.fromstring(generer_svg(profil))
+        donnees = base64.b64encode(
+            (Path(__file__).resolve().parents[1] / "icones" / "HC.png").read_bytes(),
+        ).decode("ascii")
+        image = next(
+            element for element in root.iter()
+            if element.tag.endswith("image")
+            and element.attrib.get("{http://www.w3.org/1999/xlink}href")
+            == f"data:image/png;base64,{donnees}"
+        )
+        groupe = next(
+            element for element in root.iter()
+            if element.tag.endswith("g")
+            and "rotate(-90)" in element.attrib.get("transform", "")
+            and "COL DU TEST" in "".join(element.itertext())
+        )
+        label_y = float(groupe.attrib["transform"].split()[1].rstrip(")"))
+        self.assertLess(float(image.attrib["y"]) + 23.5, label_y - 20)
+        self.assertGreaterEqual(float(image.attrib["y"]), 0)
+
+    def test_un_col_coche_dans_la_bdd_est_associe_au_sommet_gpx(self):
         points = self._points()
         cum = self._cum(points)
         index = min(range(len(cum)), key=lambda i: abs(cum[i] - 40))
@@ -230,7 +289,7 @@ class ProfilParcoursTest(unittest.TestCase):
         )
         lieux = [{
             "km": 38, "ville": "Col du Test", "lieu_passage": "Le Test",
-            "intro": False, "col_montagne": True, "categorie_col": "HC",
+            "intro": False, "col_montagne": True, "carte": True, "categorie_col": "HC",
             "lat": points[index].lat, "lon": points[index].lon,
         }]
         with mock.patch.object(profil_module, "detecter_montees", return_value=[col]):
@@ -242,6 +301,31 @@ class ProfilParcoursTest(unittest.TestCase):
         self.assertAlmostEqual(marqueurs_col[0]["km"], km_sommet)
         self.assertEqual(profil["diagnostic"]["cols_sans_nom_bdd"], [])
         self.assertEqual(profil["diagnostic"]["cols_bdd_non_associes"], [])
+
+    def test_un_sommet_sans_double_selection_n_est_pas_affiche(self):
+        points = self._points()
+        cum = self._cum(points)
+        index = min(range(len(cum)), key=lambda i: abs(cum[i] - 40))
+        km_sommet = cum[index]
+        col = moteur.Col(
+            None, km_sommet - 1, km_sommet, 1, 100, 5, 6, 100, 200,
+            lat_sommet=points[index].lat, lon_sommet=points[index].lon,
+            km_sommet_gpx=km_sommet,
+        )
+        lieux = [{
+            "km": 38, "ville": "Col non sélectionné", "lieu_passage": "Col non sélectionné",
+            "col_montagne": True, "carte": False, "categorie_col": "1",
+            "lat": points[index].lat, "lon": points[index].lon,
+        }]
+        with mock.patch.object(profil_module, "detecter_montees", return_value=[col]):
+            profil = construire_profil(points, [], lieux, self._fiche())
+        self.assertFalse([m for m in profil["marqueurs"] if m["type"] == "col"])
+        self.assertNotIn(
+            "Sommet non nommé", [m["nom"] for m in profil["marqueurs"]],
+        )
+        self.assertEqual(
+            profil["diagnostic"]["cols_sans_nom_bdd"], [round(km_sommet, 3)],
+        )
 
     def test_le_champ_col_montagne_identifie_les_cols_sans_le_nom(self):
         lieux = [
@@ -256,6 +340,17 @@ class ProfilParcoursTest(unittest.TestCase):
         ]
         selection, _ = profil_module._selectionner_lieux_principaux(lieux)
         self.assertEqual([lieu["ville"] for lieu in selection], ["Col sans indicateur"])
+
+    def test_un_col_doit_cumuler_les_deux_cases_de_selection(self):
+        self.assertFalse(profil_module._est_col_selectionne({
+            "col_montagne": True, "carte": False,
+        }))
+        self.assertFalse(profil_module._est_col_selectionne({
+            "col_montagne": False, "carte": True,
+        }))
+        self.assertTrue(profil_module._est_col_selectionne({
+            "col_montagne": True, "carte": True,
+        }))
 
     def test_les_categories_de_col_sont_normalisees(self):
         cas = (
@@ -316,8 +411,13 @@ class ProfilParcoursTest(unittest.TestCase):
             lat_sommet=points[-1].lat, lon_sommet=points[-1].lon,
             km_sommet_gpx=km_sommet,
         )
+        lieux = [{
+            "km": 100, "ville": "Col final", "lieu_passage": "Col final",
+            "col_montagne": True, "carte": True, "categorie_col": "2",
+            "lat": points[-1].lat, "lon": points[-1].lon,
+        }]
         with mock.patch.object(profil_module, "detecter_montees", return_value=[col]):
-            profil = construire_profil(points, [], [], self._fiche())
+            profil = construire_profil(points, [], lieux, self._fiche())
         finaux = [m for m in profil["marqueurs"] if abs(m["km"] - km_sommet) < 0.001]
         self.assertEqual({m["type"] for m in finaux}, {"col", "arrivee"})
 

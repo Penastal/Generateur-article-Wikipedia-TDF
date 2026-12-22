@@ -43,6 +43,10 @@ def _est_col(lieu: dict) -> bool:
     return bool(lieu.get("col_montagne"))
 
 
+def _est_col_selectionne(lieu: dict) -> bool:
+    return _est_col(lieu) and bool(lieu.get("carte"))
+
+
 def _categorie_col(lieu: dict | None) -> str:
     categorie = _norm_txt((lieu or {}).get("categorie_col"))
     if categorie in ("hc", "h.c.", "hors categorie", "hors-categorie"):
@@ -135,7 +139,7 @@ def construire_profil(points: list[Point], waypoints: list[dict], lieux: list[di
             continue
         marqueurs.append(_marqueur(trace, float(lieu["km_gpx"]), _nom_lieu(lieu), "lieu"))
 
-    lieux_cols = [lieu for lieu in lieux if _est_col(lieu)]
+    lieux_cols = [lieu for lieu in lieux if _est_col_selectionne(lieu)]
     montees = detecter_montees(
         points, waypoints, trace.cum_gpx, trace.eles,
         gain_min=COTE_GAIN_MIN_M,
@@ -148,12 +152,11 @@ def construire_profil(points: list[Point], waypoints: list[dict], lieux: list[di
         if not col.est_difficulte or col.pente_moyenne < COTE_PENTE_MIN:
             continue
         lieu_col = _associer_col(col, lieux_cols)
-        if lieu_col is not None:
-            nom = _nom_lieu(lieu_col)
-            cols_utilises.add(id(lieu_col))
-        else:
-            nom = "Sommet non nommé"
+        if lieu_col is None:
             cols_sans_nom.append(round(col.km_sommet, 3))
+            continue
+        nom = _nom_lieu(lieu_col)
+        cols_utilises.add(id(lieu_col))
         detail = f"{longueur_txt(col.longueur_km)} à {pourcent(col.pente_moyenne)}"
         marqueur = _marqueur(trace, col.km_sommet, nom, "col", detail)
         marqueur["altitude"] = float(col.alt_sommet)

@@ -12,18 +12,20 @@ from moteur_parcours import Trace, fr
 
 JAUNE_TDF = "#FFC61E"
 ORANGE_RELIEF = "#D5A800"
-PIXELS_PAR_100M = 25
+PIXELS_PAR_100M = 12
 GRADUATION_ALTITUDE_M = 100
 POLICE = "Univers Condensed, Arial, Helvetica, sans-serif"
 HAUTEUR_BANDEAU_KM = 42
 TAILLE_KM = 14
+LARGEUR_PICTO = 36
+HAUTEUR_PICTO = 23.5
+ECART_PICTO_LABEL = 8
 DOSSIER_ICONES = Path(__file__).resolve().parent / "icones"
 
 
 def calculer_mise_en_page(altitudes: list[float]) -> dict:
-    altitude_min = min(altitudes)
     altitude_max = max(altitudes)
-    y_min = math.floor(altitude_min / GRADUATION_ALTITUDE_M) * GRADUATION_ALTITUDE_M
+    y_min = 0
     y_max = math.ceil(altitude_max / GRADUATION_ALTITUDE_M) * GRADUATION_ALTITUDE_M
     if y_max <= y_min:
         y_max = y_min + GRADUATION_ALTITUDE_M
@@ -74,7 +76,8 @@ def _nom_vertical(nom: str, maximum: int = 36) -> str:
 
 def _image_icone(nom: str, x: float, y: float) -> str:
     donnees = base64.b64encode((DOSSIER_ICONES / f"{nom}.png").read_bytes()).decode("ascii")
-    return (f'<image x="{_coordonnees(x)}" y="{_coordonnees(y)}" width="36" height="23.5" '
+    return (f'<image x="{_coordonnees(x)}" y="{_coordonnees(y)}" '
+            f'width="{LARGEUR_PICTO}" height="{HAUTEUR_PICTO}" '
             f'xlink:href="data:image/png;base64,{donnees}"/>')
 
 
@@ -117,7 +120,11 @@ def _etiquettes(marqueurs: list[dict], x_km, y_altitude, gauche: float, droite: 
                 "droite": label_x + (
                     22 if detail else (20 if marqueur["type"] == "col" else 6)
                 ),
-                "haut": label_y - longueur,
+                "haut_texte": label_y - longueur,
+                "haut": label_y - longueur - (
+                    HAUTEUR_PICTO + ECART_PICTO_LABEL
+                    if marqueur["type"] == "col" else 0
+                ),
                 "bas": label_y + 4,
             }
             collisions = [
@@ -204,6 +211,8 @@ def generer_svg_tour(profil: dict) -> str:
                    f'y2="{_coordonnees(y)}"/>')
     svg.append('</g>')
     for altitude, y in graduations:
+        if altitude == 0:
+            continue
         svg.append(_texte(gauche - 12, y + 4, f"{round(altitude)} m", 11,
                           fill="#777777", ancrage="end"))
     svg.append(f'<path d="{ligne}" fill="none" stroke="{ORANGE_RELIEF}" stroke-width="1.6"/>')
@@ -224,7 +233,7 @@ def generer_svg_tour(profil: dict) -> str:
         if depart:
             svg.append(_image_icone("depart", x, y + 14))
         else:
-            svg.append(_image_icone("arrivee", x - 36, y + 14))
+            svg.append(_image_icone("arrivee", x - LARGEUR_PICTO, y + 14))
 
     for etiquette in etiquettes:
         marqueur = etiquette["marqueur"]
@@ -249,7 +258,9 @@ def generer_svg_tour(profil: dict) -> str:
                    'stroke-width="1.2" stroke-dasharray="4 4"/>')
         if marqueur["type"] == "col":
             svg.append(_image_col(
-                str(marqueur.get("categorie_col") or ""), label_x - 18, label_y + 4,
+                str(marqueur.get("categorie_col") or ""),
+                label_x - LARGEUR_PICTO / 2,
+                etiquette["haut_texte"] - HAUTEUR_PICTO - ECART_PICTO_LABEL,
             ))
         svg.append(f'<g transform="translate({_coordonnees(label_x)} {_coordonnees(label_y)}) rotate(-90)">')
         svg.append(_texte(0, 0, etiquette["altitude"], 12, poids=400))
@@ -260,6 +271,8 @@ def generer_svg_tour(profil: dict) -> str:
 
     svg.append(f'<rect x="{gauche}" y="{bas}" width="{droite - gauche}" '
                f'height="{HAUTEUR_BANDEAU_KM}" fill="#111111"/>')
+    svg.append(_texte(gauche - 12, bas + 28, "0", 14,
+                      fill="#777777", ancrage="end"))
     derniers_x = [-math.inf, -math.inf]
     for index, marqueur in enumerate(sorted(marqueurs, key=lambda item: item["km"])):
         if marqueur["type"] in ("depart", "arrivee"):
