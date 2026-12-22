@@ -117,6 +117,40 @@ class ProfilParcoursTest(unittest.TestCase):
         self.assertTrue(all(crochet.attrib["stroke"] == "#C8C8C8" for crochet in crochets))
         self.assertNotIn("<circle", svg)
 
+    def test_les_extremites_sont_plus_grandes_gras_et_compactes(self):
+        points = [
+            moteur.Point(45, 6 + i * 0.01, 222 + (1335 - 222) * i / 100)
+            for i in range(101)
+        ]
+        fiche = self._fiche()
+        fiche["depart"] = {"ville": "Grenoble"}
+        fiche["arrivee"] = {"ville": "Briançon"}
+        with mock.patch.object(profil_module, "detecter_montees", return_value=[]):
+            profil = construire_profil(points, [], [], fiche)
+        root = ET.fromstring(generer_svg(profil))
+        textes = [element for element in root.iter() if element.tag.endswith("text")]
+        images = [element for element in root.iter() if element.tag.endswith("image")]
+        for marqueur, nom, image in (
+            (profil["marqueurs"][0], "GRENOBLE", images[0]),
+            (profil["marqueurs"][-1], "BRIANÇON", images[1]),
+        ):
+            altitude = f"{round(marqueur['altitude'])} m"
+            texte_nom = next(
+                texte for texte in textes if "".join(texte.itertext()) == nom
+            )
+            texte_altitude = next(
+                texte for texte in textes if "".join(texte.itertext()) == altitude
+            )
+            self.assertEqual(texte_nom.attrib["font-size"], "30")
+            self.assertEqual(texte_nom.attrib["font-weight"], "700")
+            self.assertEqual(texte_altitude.attrib["font-size"], "16")
+            self.assertLess(
+                float(texte_altitude.attrib["y"]) - float(texte_nom.attrib["y"]), 26,
+            )
+            self.assertLess(
+                float(image.attrib["y"]) - float(texte_altitude.attrib["y"]), 14,
+            )
+
     def test_deux_localites_proches_utilisent_un_decroche_plein(self):
         profil = construire_profil(self._points(), [], [], self._fiche())
         distance = profil["trace"].longueur
