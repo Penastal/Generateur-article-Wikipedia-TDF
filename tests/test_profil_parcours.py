@@ -7,6 +7,7 @@ from unittest import mock
 
 import moteur_parcours as moteur
 import profil_parcours as profil_module
+import profil_rendu_tour as rendu
 from profil_parcours import construire_profil, generer_fichier_profil, generer_svg
 from profil_rendu_tour import altitude_vers_y, calculer_mise_en_page
 
@@ -57,7 +58,7 @@ class ProfilParcoursTest(unittest.TestCase):
 
         svg = generer_svg(profil)
         ET.fromstring(svg)
-        self.assertIn("Kilomètres calculés depuis le GPX", svg)
+        self.assertNotIn("Kilomètres calculés depuis le GPX", svg)
         self.assertIn(f">{moteur.fr(cum[index_a])}</text>", svg)
         self.assertIn(f">{moteur.fr(cum[index_b])}</text>", svg)
 
@@ -103,6 +104,7 @@ class ProfilParcoursTest(unittest.TestCase):
         self.assertEqual(textes_par_contenu["VILLE DÉPART"][0].attrib["font-weight"], "900")
         self.assertEqual(textes_par_contenu["VILLE ARRIVÉE"][0].attrib["font-weight"], "900")
         self.assertEqual(textes_par_contenu["VILLE ÉTAPE"][0].attrib["font-weight"], "400")
+        self.assertEqual(textes_par_contenu["VILLE ÉTAPE"][0].attrib["font-size"], "17")
         self.assertTrue(all(
             texte.attrib["font-weight"] == "400"
             for texte in textes_par_contenu["100 m"]
@@ -116,6 +118,115 @@ class ProfilParcoursTest(unittest.TestCase):
         self.assertEqual(len(crochets), 2)
         self.assertTrue(all(crochet.attrib["stroke"] == "#C8C8C8" for crochet in crochets))
         self.assertNotIn("<circle", svg)
+
+    def test_les_crochets_sont_epais_et_tangents_au_profil(self):
+        profil = construire_profil(self._points(), [], [], self._fiche())
+        root = ET.fromstring(generer_svg(profil))
+        bandeau = next(
+            element for element in root.iter()
+            if element.tag.endswith("rect") and element.attrib.get("fill") == "#111111"
+        )
+        gauche = float(bandeau.attrib["x"])
+        droite = gauche + float(bandeau.attrib["width"])
+        crochets = {
+            element.attrib["id"]: element
+            for element in root.iter()
+            if element.attrib.get("id") in {"crochet-gauche", "crochet-droit"}
+        }
+        x_gauche = float(crochets["crochet-gauche"].attrib["d"].split()[2][1:])
+        x_droit = float(crochets["crochet-droit"].attrib["d"].split()[2][1:])
+        for crochet in crochets.values():
+            self.assertEqual(crochet.attrib["stroke-width"], str(rendu.EPAISSEUR_CROCHET))
+        self.assertAlmostEqual(x_gauche + rendu.EPAISSEUR_CROCHET / 2, gauche)
+        self.assertAlmostEqual(x_droit - rendu.EPAISSEUR_CROCHET / 2, droite)
+
+    def test_le_lissage_rendu_attenue_les_micropics_sans_modifier_la_trace(self):
+        altitudes = [100.0] * 9 + [180.0] + [100.0] * 9
+        original = list(altitudes)
+        lisse = rendu._lisser_altitudes_rendu(altitudes)
+        self.assertEqual(altitudes, original)
+        self.assertLess(max(lisse), max(original))
+        self.assertAlmostEqual(lisse[9], (100 + 180 + 100) / 3)
+        points = [
+            moteur.Point(45, 6 + i * 0.0001, altitude)
+            for i, altitude in enumerate(altitudes)
+        ]
+        with mock.patch.object(profil_module, "detecter_montees", return_value=[]):
+            profil = construire_profil(points, [], [], self._fiche())
+        eles_avant = list(profil["trace"].eles)
+        root = ET.fromstring(generer_svg(profil))
+        self.assertEqual(profil["trace"].eles, eles_avant)
+        bandeau = next(
+            element for element in root.iter()
+            if element.tag.endswith("rect") and element.attrib.get("fill") == "#111111"
+        )
+        silhouette = next(
+            element for element in root.iter()
+            if element.attrib.get("id") == "silhouette-relief"
+        )
+        attendu = rendu._lisser_altitudes_rendu(eles_avant)
+        i = max(range(len(attendu)), key=attendu.__getitem__)
+        x = 100 + profil["trace"].cum_gpx[i] / profil["trace"].longueur * 1200
+        y = rendu.altitude_vers_y(attendu[i], 0, float(bandeau.attrib["y"]))
+        self.assertIn(f"L{x:.1f} {y:.1f}", silhouette.attrib["d"])
+
+    def test_les_localites_suivent_le_profil_avec_un_ecart_fixe(self):
+        points = [
+            moteur.Point(45, 6 + i * 0.001, 500 + i * 10)
+            for i in range(101)
+        ]
+        with mock.patch.object(profil_module, "detecter_montees", return_value=[]):
+            profil = construire_profil(points, [], [], self._fiche())
+        for i, nom in ((20, "Première localité"), (80, "Deuxième localité")):
+            profil["marqueurs"].append({
+                "km": profil["trace"].cum_gpx[i],
+                "altitude": profil["trace"].eles[i],
+                "nom": nom,
+                "type": "lieu",
+                "detail": "",
+            })
+        root = ET.fromstring(generer_svg(profil))
+        groupes = [
+            element for element in root.iter()
+            if element.tag.endswith("g") and "rotate(-90)" in element.attrib.get("transform", "")
+        ]
+        solides = [
+            element for element in root.iter()
+            if element.attrib.get("class") == "liaison-etiquette"
+        ]
+        pointilles = [
+            element for element in root.iter()
+            if element.attrib.get("class") == "liaison-point"
+        ]
+        bandeau = next(
+            element for element in root.iter()
+            if element.tag.endswith("rect") and element.attrib.get("fill") == "#111111"
+        )
+        bas = float(bandeau.attrib["y"])
+        self.assertEqual(len(groupes), 2)
+        self.assertEqual(len(solides), 2)
+        self.assertEqual(len(pointilles), 2)
+        y_courbes = []
+        for groupe, solide, pointille in zip(groupes, solides, pointilles):
+            label_y = float(groupe.attrib["transform"].split()[1].rstrip(")"))
+            morceaux_pointille = pointille.attrib["d"].split()
+            morceaux_solide = solide.attrib["d"].split()
+            y_courbe = float(morceaux_pointille[1])
+            y_courbes.append(y_courbe)
+            self.assertAlmostEqual(y_courbe - label_y, rendu.ECART_LABEL_PROFIL, places=1)
+            self.assertEqual(float(morceaux_solide[3]), y_courbe)
+            self.assertEqual(float(morceaux_pointille[3]), bas)
+            self.assertNotIn("stroke-dasharray", solide.attrib)
+            self.assertEqual(pointille.attrib["stroke-dasharray"], "4 4")
+            texte_nom = next(
+                texte for texte in groupe.iter()
+                if texte.tag.endswith("text") and "LOCALITÉ" in "".join(texte.itertext())
+            )
+            contenu = "".join(texte_nom.itertext())
+            self.assertEqual(contenu, contenu.upper())
+            self.assertEqual(texte_nom.attrib["font-size"], "17")
+            self.assertEqual(texte_nom.attrib["font-weight"], "400")
+        self.assertNotEqual(y_courbes[0], y_courbes[1])
 
     def test_les_extremites_sont_plus_grandes_gras_et_compactes(self):
         points = [
@@ -143,7 +254,7 @@ class ProfilParcoursTest(unittest.TestCase):
             )
             self.assertEqual(texte_nom.attrib["font-size"], "40")
             self.assertEqual(texte_nom.attrib["font-weight"], "900")
-            self.assertEqual(texte_altitude.attrib["font-size"], "24")
+            self.assertEqual(texte_altitude.attrib["font-size"], "22")
             self.assertEqual(
                 float(texte_altitude.attrib["y"]) - float(texte_nom.attrib["y"]), 22,
             )
@@ -176,6 +287,11 @@ class ProfilParcoursTest(unittest.TestCase):
                 "detail": "",
             })
         root = ET.fromstring(generer_svg(profil))
+        bandeau = next(
+            element for element in root.iter()
+            if element.tag.endswith("rect") and element.attrib.get("fill") == "#111111"
+        )
+        bas = float(bandeau.attrib["y"])
         decroches = [
             element for element in root.iter()
             if element.attrib.get("class") == "decroche-etiquette"
@@ -186,16 +302,14 @@ class ProfilParcoursTest(unittest.TestCase):
         ]
         self.assertEqual(len(decroches), 1)
         self.assertNotIn("stroke-dasharray", decroches[0].attrib)
-        self.assertEqual(decroches[0].attrib["d"].count("L"), 2)
-        self.assertTrue(any(
-            liaison.attrib.get("stroke-dasharray") == "4 4"
-            for liaison in liaisons
-        ))
-        longueurs = []
+        self.assertEqual(decroches[0].attrib["d"].count("L"), 3)
+        self.assertEqual(len(liaisons), 2)
         for liaison in liaisons:
             morceaux = liaison.attrib["d"].split()
-            longueurs.append(abs(float(morceaux[3]) - float(morceaux[1])))
-        self.assertTrue(any(longueur >= 40 for longueur in longueurs))
+            self.assertEqual(liaison.attrib.get("stroke-dasharray"), "4 4")
+            self.assertEqual(morceaux[0][1:], morceaux[2][1:])
+            self.assertLess(float(morceaux[1]), bas)
+            self.assertEqual(float(morceaux[3]), bas)
 
     def test_le_bandeau_des_kilometres_est_compact_et_plus_lisible(self):
         profil = construire_profil(self._points(), [], [], self._fiche())
@@ -265,7 +379,7 @@ class ProfilParcoursTest(unittest.TestCase):
         self.assertEqual(plat["bas"], 600)
         self.assertGreater(montagne["hauteur"], plat["hauteur"])
 
-    def test_le_zero_altitude_est_aligne_sur_le_bandeau_noir(self):
+    def test_le_zero_altitude_reste_sur_le_bandeau_sans_label_lateral(self):
         points = [
             moteur.Point(45, 6 + i * 0.01, 500 + i * 10)
             for i in range(101)
@@ -279,11 +393,16 @@ class ProfilParcoursTest(unittest.TestCase):
         )
         bas = float(bandeau.attrib["y"])
         textes = [element for element in root.iter() if element.tag.endswith("text")]
-        zero = next(
-            texte for texte in textes
-            if "".join(texte.itertext()) == "0" and float(texte.attrib["x"]) == 88
-        )
-        self.assertEqual(float(zero.attrib["y"]), bas + 28)
+        self.assertFalse(any(
+            "".join(texte.itertext()) == "0" and float(texte.attrib["x"]) == 88
+            for texte in textes
+        ))
+        self.assertTrue(any(
+            "".join(texte.itertext()) == "0"
+            and float(texte.attrib["x"]) == 100
+            and float(texte.attrib["y"]) == bas + 105
+            for texte in textes
+        ))
         self.assertFalse(any("".join(texte.itertext()) == "0 m" for texte in textes))
         groupe = next(
             element for element in root.iter()

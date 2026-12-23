@@ -6,7 +6,9 @@ import base64
 import html
 import math
 import textwrap
+from bisect import bisect_left
 from pathlib import Path
+from statistics import mean
 
 from moteur_parcours import Trace, fr
 
@@ -20,6 +22,11 @@ TAILLE_KM = 14
 LARGEUR_PICTO = 36
 HAUTEUR_PICTO = 23.5
 ECART_PICTO_LABEL = 8
+EPAISSEUR_CROCHET = 6
+LISSAGE_RENDU_POINTS = 3
+ECART_LABEL_PROFIL = 26
+TAILLE_NOM_ETIQUETTE = 17
+TAILLE_ALTITUDE_EXTREMITE = 22
 DOSSIER_ICONES = Path(__file__).resolve().parent / "icones"
 
 
@@ -43,6 +50,27 @@ def calculer_mise_en_page(altitudes: list[float]) -> dict:
 
 def altitude_vers_y(altitude: float, y_min: float, bas: float) -> float:
     return bas - (altitude - y_min) / GRADUATION_ALTITUDE_M * PIXELS_PAR_100M
+
+
+def _lisser_altitudes_rendu(altitudes: list[float]) -> list[float]:
+    demi_fenetre = LISSAGE_RENDU_POINTS // 2
+    return [
+        mean(altitudes[max(0, i - demi_fenetre):min(len(altitudes), i + demi_fenetre + 1)])
+        for i in range(len(altitudes))
+    ]
+
+
+def _altitude_rendu_a_km(cum: list[float], altitudes: list[float], km: float) -> float:
+    i = bisect_left(cum, km)
+    if i <= 0:
+        return altitudes[0]
+    if i >= len(cum):
+        return altitudes[-1]
+    span = cum[i] - cum[i - 1]
+    if span <= 0:
+        return altitudes[i]
+    ratio = min(max((km - cum[i - 1]) / span, 0.0), 1.0)
+    return altitudes[i - 1] + ratio * (altitudes[i] - altitudes[i - 1])
 
 
 def _coordonnees(value: float) -> str:
@@ -86,28 +114,34 @@ def _image_col(categorie: str, x: float, y: float) -> str:
     return _image_icone(nom, x, y)
 
 
-def _etiquettes(marqueurs: list[dict], x_km, y_altitude, gauche: float, droite: float):
+def _etiquettes(marqueurs: list[dict], x_km, y_profile, gauche: float, droite: float):
     occupations = []
-    candidats = [(0, 0)]
-    candidats.extend((dx, 0) for dx in (42, -42, 84, -84, 126, -126))
+    candidats_horizontaux = [(0, 0)]
+    candidats_horizontaux.extend((dx, 0) for dx in (42, -42, 84, -84, 126, -126))
+    candidats_cols = list(candidats_horizontaux)
     for dy in (-50, -100, -150, -200, -250):
-        candidats.extend((dx, dy) for dx in (0, 42, -42, 84, -84))
+        candidats_cols.extend((dx, dy) for dx in (0, 42, -42, 84, -84))
     for marqueur in sorted(marqueurs, key=lambda item: item["km"]):
         if marqueur["type"] in ("depart", "arrivee"):
             continue
         nom = _nom_vertical(marqueur["nom"])
         altitude = f"{round(marqueur['altitude'])} m"
         detail = str(marqueur.get("detail") or "")
-        offset_nom = len(altitude) * 7.4 + 8
-        longueur = offset_nom + len(nom) * 8.4 + 4
+        offset_nom = len(altitude) * 7.4 + 10
+        longueur = offset_nom + len(nom) * 9.2 + 4
         x = x_km(marqueur["km"])
-        y_courbe = y_altitude(marqueur["altitude"])
+        y_courbe = y_profile(marqueur["km"])
+        est_col = marqueur["type"] == "col"
+        candidats = candidats_cols if est_col else candidats_horizontaux
         meilleur_score = None
         meilleur_placement = None
         for dx, dy in candidats:
             label_x = min(max(x + dx, gauche + 18), droite - 18)
             deporte = abs(label_x - x) > 2
-            label_y = y_courbe - (60 if deporte else 18) + dy
+            label_y = (
+                y_courbe - (60 if deporte else 18) + dy
+                if est_col else y_courbe - ECART_LABEL_PROFIL
+            )
             placement = {
                 "marqueur": marqueur,
                 "x": x,
@@ -116,14 +150,11 @@ def _etiquettes(marqueurs: list[dict], x_km, y_altitude, gauche: float, droite: 
                 "nom": nom,
                 "altitude": altitude,
                 "offset_nom": offset_nom,
-                "gauche": label_x - (20 if marqueur["type"] == "col" else 16),
-                "droite": label_x + (
-                    22 if detail else (20 if marqueur["type"] == "col" else 6)
-                ),
+                "gauche": label_x - (22 if est_col else 21),
+                "droite": label_x + (22 if detail or est_col else 7),
                 "haut_texte": label_y - longueur,
                 "haut": label_y - longueur - (
-                    HAUTEUR_PICTO + ECART_PICTO_LABEL
-                    if marqueur["type"] == "col" else 0
+                    HAUTEUR_PICTO + ECART_PICTO_LABEL if est_col else 0
                 ),
                 "bas": label_y + 4,
             }
@@ -149,7 +180,8 @@ def _etiquettes(marqueurs: list[dict], x_km, y_altitude, gauche: float, droite: 
 def generer_svg_tour(profil: dict) -> str:
     trace: Trace = profil["trace"]
     marqueurs = profil["marqueurs"]
-    mise_en_page = calculer_mise_en_page(trace.eles)
+    altitudes_rendu = _lisser_altitudes_rendu(trace.eles)
+    mise_en_page = calculer_mise_en_page(altitudes_rendu)
     largeur = 1400
     gauche, droite = 100, 1300
     bas = mise_en_page["bas"]
@@ -163,19 +195,23 @@ def generer_svg_tour(profil: dict) -> str:
     def y_altitude(altitude: float) -> float:
         return altitude_vers_y(altitude, y_min, bas)
 
-    etiquettes = list(_etiquettes(marqueurs, x_km, y_altitude, gauche, droite))
+    def y_profile(km: float) -> float:
+        altitude = _altitude_rendu_a_km(trace.cum_gpx, altitudes_rendu, km)
+        return y_altitude(altitude)
+
+    etiquettes = list(_etiquettes(marqueurs, x_km, y_profile, gauche, droite))
     if etiquettes:
         haut_min = min(etiquette["haut"] for etiquette in etiquettes)
         decalage = max(0, math.ceil(150 - haut_min))
         if decalage:
             bas += decalage
-            etiquettes = list(_etiquettes(marqueurs, x_km, y_altitude, gauche, droite))
+            etiquettes = list(_etiquettes(marqueurs, x_km, y_profile, gauche, droite))
     hauteur = math.ceil(bas + 130)
 
     indices = list(range(0, len(trace.points), max(1, len(trace.points) // 1200)))
     if indices[-1] != len(trace.points) - 1:
         indices.append(len(trace.points) - 1)
-    coordonnees = [(x_km(trace.cum_gpx[i]), y_altitude(trace.eles[i])) for i in indices]
+    coordonnees = [(x_km(trace.cum_gpx[i]), y_altitude(altitudes_rendu[i])) for i in indices]
     ligne = " ".join(
         ("M" if i == 0 else "L") + f"{_coordonnees(x)} {_coordonnees(y)}"
         for i, (x, y) in enumerate(coordonnees)
@@ -183,17 +219,21 @@ def generer_svg_tour(profil: dict) -> str:
     aire = (f"M{_coordonnees(coordonnees[0][0])} {bas} "
             + " ".join(f"L{_coordonnees(x)} {_coordonnees(y)}" for x, y in coordonnees)
             + f" L{_coordonnees(coordonnees[-1][0])} {bas} Z")
+    crochet_gauche_x = gauche - EPAISSEUR_CROCHET / 2
+    crochet_droit_x = droite + EPAISSEUR_CROCHET / 2
 
     svg = [
         f'<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" '
         f'width="{largeur}" height="{hauteur}" viewBox="0 0 {largeur} {hauteur}">',
         '<rect width="100%" height="100%" fill="white"/>',
         f'<path id="crochet-gauche" d="M{_coordonnees(gauche + 20)} 6 '
-        f'H{_coordonnees(gauche - 6)} V{_coordonnees(hauteur - 6)} '
-        f'H{_coordonnees(gauche + 20)}" fill="none" stroke="#C8C8C8" stroke-width="2"/>',
+        f'H{_coordonnees(crochet_gauche_x)} V{_coordonnees(hauteur - 6)} '
+        f'H{_coordonnees(gauche + 20)}" fill="none" stroke="#C8C8C8" '
+        f'stroke-width="{EPAISSEUR_CROCHET}"/>',
         f'<path id="crochet-droit" d="M{_coordonnees(droite - 20)} 6 '
-        f'H{_coordonnees(droite + 6)} V{_coordonnees(hauteur - 6)} '
-        f'H{_coordonnees(droite - 20)}" fill="none" stroke="#C8C8C8" stroke-width="2"/>',
+        f'H{_coordonnees(crochet_droit_x)} V{_coordonnees(hauteur - 6)} '
+        f'H{_coordonnees(droite - 20)}" fill="none" stroke="#C8C8C8" '
+        f'stroke-width="{EPAISSEUR_CROCHET}"/>',
         f'<defs><clipPath id="zone-relief" clipPathUnits="userSpaceOnUse"><path d="{aire}"/></clipPath></defs>',
         f'<g font-family="{POLICE}">',
         f'<path id="silhouette-relief" d="{aire}" fill="{JAUNE_TDF}" stroke="none"/>',
@@ -215,7 +255,8 @@ def generer_svg_tour(profil: dict) -> str:
             continue
         svg.append(_texte(gauche - 12, y + 4, f"{round(altitude)} m", 11,
                           fill="#777777", ancrage="end"))
-    svg.append(f'<path d="{ligne}" fill="none" stroke="{ORANGE_RELIEF}" stroke-width="1.6"/>')
+    svg.append(f'<path d="{ligne}" fill="none" stroke="{ORANGE_RELIEF}" stroke-width="1.6" '
+               'stroke-linecap="round" stroke-linejoin="round"/>')
 
     for marqueur in marqueurs:
         if marqueur["type"] not in ("depart", "arrivee"):
@@ -229,7 +270,7 @@ def generer_svg_tour(profil: dict) -> str:
             svg.append(_texte(x, y, ligne_nom, 40, poids=900, ancrage=ancrage))
             y += 42
         y -= 20
-        svg.append(_texte(x, y, f"{round(marqueur['altitude'])} m", 24,
+        svg.append(_texte(x, y, f"{round(marqueur['altitude'])} m", TAILLE_ALTITUDE_EXTREMITE,
                           fill="#444444", ancrage=ancrage))
         if depart:
             svg.append(_image_icone("depart", x, y + 8))
@@ -241,22 +282,25 @@ def generer_svg_tour(profil: dict) -> str:
         x = etiquette["x"]
         label_x = etiquette["label_x"]
         label_y = etiquette["label_y"]
-        y_courbe = y_altitude(marqueur["altitude"])
+        y_courbe = y_profile(marqueur["km"])
         couleur = "#D71920" if marqueur["type"] == "col" else "#777777"
         if abs(label_x - x) > 2:
-            y_coude = label_y + 12
+            y_coude = min(label_y + 12, y_courbe - 4)
             decroche = (f"M{_coordonnees(label_x)} {_coordonnees(label_y + 4)} "
                         f"L{_coordonnees(label_x)} {_coordonnees(y_coude)} "
-                        f"L{_coordonnees(x)} {_coordonnees(y_coude)}")
+                        f"L{_coordonnees(x)} {_coordonnees(y_coude)} "
+                        f"L{_coordonnees(x)} {_coordonnees(y_courbe)}")
             svg.append(f'<path class="decroche-etiquette" d="{decroche}" fill="none" '
                        f'stroke="{couleur}" stroke-width="1.2"/>')
-            liaison = (f"M{_coordonnees(x)} {_coordonnees(y_coude)} "
-                       f"L{_coordonnees(x)} {_coordonnees(y_courbe)}")
         else:
             liaison = (f"M{_coordonnees(x)} {_coordonnees(label_y + 4)} "
                        f"L{_coordonnees(x)} {_coordonnees(y_courbe)}")
-        svg.append(f'<path class="liaison-point" d="{liaison}" fill="none" stroke="{couleur}" '
-                   'stroke-width="1.2" stroke-dasharray="4 4"/>')
+            svg.append(f'<path class="liaison-etiquette" d="{liaison}" fill="none" '
+                       f'stroke="{couleur}" stroke-width="1.2"/>')
+        liaison_point = (f"M{_coordonnees(x)} {_coordonnees(y_courbe)} "
+                         f"L{_coordonnees(x)} {_coordonnees(bas)}")
+        svg.append(f'<path class="liaison-point" d="{liaison_point}" fill="none" '
+                   f'stroke="{couleur}" stroke-width="1.2" stroke-dasharray="4 4"/>')
         if marqueur["type"] == "col":
             svg.append(_image_col(
                 str(marqueur.get("categorie_col") or ""),
@@ -265,15 +309,15 @@ def generer_svg_tour(profil: dict) -> str:
             ))
         svg.append(f'<g transform="translate({_coordonnees(label_x)} {_coordonnees(label_y)}) rotate(-90)">')
         svg.append(_texte(0, 0, etiquette["altitude"], 12, poids=400))
-        svg.append(_texte(etiquette["offset_nom"], 0, etiquette["nom"], 13, poids=400))
+        svg.append(_texte(
+            etiquette["offset_nom"], 0, etiquette["nom"], TAILLE_NOM_ETIQUETTE, poids=400,
+        ))
         if marqueur["detail"]:
             svg.append(_texte(0, 18, marqueur["detail"], 11, fill="#D71920"))
         svg.append('</g>')
 
     svg.append(f'<rect x="{gauche}" y="{bas}" width="{droite - gauche}" '
                f'height="{HAUTEUR_BANDEAU_KM}" fill="#111111"/>')
-    svg.append(_texte(gauche - 12, bas + 28, "0", 14,
-                      fill="#777777", ancrage="end"))
     derniers_x = [-math.inf, -math.inf]
     for index, marqueur in enumerate(sorted(marqueurs, key=lambda item: item["km"])):
         if marqueur["type"] in ("depart", "arrivee"):
@@ -287,7 +331,5 @@ def generer_svg_tour(profil: dict) -> str:
                           fill=JAUNE_TDF, poids=700, ancrage="middle"))
     svg.append(_texte(gauche, bas + 105, "0", 18, poids=700))
     svg.append(_texte(droite, bas + 105, f"{fr(distance)} km", 20, poids=700, ancrage="end"))
-    svg.append(_texte((gauche + droite) / 2, bas + 105, "Kilomètres calculés depuis le GPX",
-                      12, fill="#777777", ancrage="middle"))
     svg.extend(['</g>', '</svg>'])
     return "\n".join(svg)
