@@ -19,7 +19,7 @@ def main() -> int:
     id_etape = normalize_id(
         sys.argv[1] if len(sys.argv) > 1 else input("Id de l'étape (ex : 0602) : ").strip()
     )
-    df_etapes, _, df_lieux, _, _ = load_data()
+    df_etapes, df_territoires, df_lieux, _, _ = load_data()
     row = get_stage_row(df_etapes, id_etape)
     chemin, raison = chercher_gpx(row)
     if chemin is None:
@@ -29,7 +29,7 @@ def main() -> int:
         print(f"GPX introuvable : {raison}")
         return 1
 
-    fiche = construire_fiche(row, df_etapes, df_lieux, id_etape)
+    fiche = construire_fiche(row, df_etapes, df_lieux, id_etape, df_territoires)
     fiche["id_etape"] = id_etape
     sorties = DOSSIER_SCRIPT / "sorties"
     sortie_svg = sorties / f"Profil_{id_etape}.svg"

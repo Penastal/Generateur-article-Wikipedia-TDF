@@ -81,7 +81,7 @@ if __name__ == "__main__":
                 rep = input(f"Pas de GPX dans la base ({raison}).\n"
                             "Chemin du fichier GPX (Entrée = sans analyse du parcours) : ").strip().strip('"')
                 gpx_override = rep or None
-            section = generer_section_parcours(df_etapes, df_lieux, saisie, gpx_override)
+            section = generer_section_parcours(df_etapes, df_lieux, saisie, gpx_override, df_territoires)
             print("\n" + section + "\n")
             afficher_valeurs_pour_la_base()
             sorties = DOSSIER_SCRIPT / "sorties"

@@ -28,7 +28,15 @@ La section est affichée dans le terminal et enregistrée dans `sorties/Parcours
 
 ## Territoires dans l’introduction
 
-Le second paragraphe lit les territoires de `#2-Territoires-traverses-etapes` avec `{{id.etape}}`, `{{validite.nom.territoire}}`, `{{ordre.territoire}}`, `{{nom.territoire}}`, `{{type.territoire}}` et `{{wikicode.territoire}}`. La colonne `{{preposition.territoire}}` n’est plus lue : `_preposition_territoire()` déduit `du`, `des`, `de la`, `de l'`, `d'` ou `de` à partir du type et du nom, avec des listes explicites pour les masculins, pluriels, absences d’élision et exceptions linguistiques. Ces listes, dans `generateur_wikicode_etape.py`, doivent être enrichies si un nouveau cas apparaît. Les formes `-` ou vides de `DATA/Liste-territoires` ne sont pas interprétées comme des prépositions.
+Le second paragraphe lit les territoires de `#2-Territoires-traverses-etapes` avec `{{id.etape}}`, `{{validite.nom.territoire}}`, `{{ordre.territoire}}`, `{{nom.territoire}}`, `{{type.territoire}}` et `{{wikicode.territoire}}`. La colonne `{{preposition.territoire}}` n’est plus lue : `_preposition_territoire()` déduit `du`, `des`, `de la`, `de l'`, `d'` ou `de` à partir du type et du nom, avec des listes explicites pour les masculins, pluriels, absences d’élision et exceptions linguistiques. Ces listes, dans `moteur_parcours.py`, doivent être enrichies si un nouveau cas apparaît. Les formes `-` ou vides de `DATA/Liste-territoires` ne sont pas interprétées comme des prépositions.
+
+## Tableau détaillé du parcours
+
+La fin de la section `== Parcours de l'étape ==` contient un tableau wikitable construit à partir de tous les lieux de `#3-Liste-lieux-traverses-etapes`, triés par `{{kilometrage}}` et regroupés selon `{{departement.commune}}`. Le rattachement aux territoires de `#2-Territoires-traverses-etapes` utilise `{{nom.territoire}}`, avec des alias pour les parenthèses et les préfixes comme `Province de`, `Province du`, `Région de` ou `Département de`. Les groupes suivent l’ordre de première apparition sur le parcours ; les lieux et les kilométrages de chaque groupe sont séparés par `<br>`.
+
+L’en-tête est `! Territoire !! Lieu !! km`. Le libellé associe le type et le nom du territoire, par exemple `Département de la Sarthe`, `Département de l'Orne` ou `Province du Brabant wallon`, tout en conservant la cible et le suffixe de `{{wikicode.territoire}}`. Le wikicode de chaque lieu provient de `{{wikicode.lieu.passage}}`, avec repli sur `{{article.wikipédia.lieu.traversee}}`. Le départ et l’arrivée, ainsi que leurs kilométrages, sont en gras.
+
+La légende indique `Détail du parcours de la {{Ne}} étape`, avec les formes particulières du prologue et de la première étape. Lorsqu’une référence Gallica existe, elle est nommée `:0` et réutilisée dans la légende par `<ref name=":0" />`. Un territoire absent de `#2` ou une valeur non reconnue reste affiché en texte brut, avec un avertissement : aucune correspondance géographique n’est inventée. Sans lieu dans `#3`, aucun tableau n’est ajouté.
 
 ## Fichiers GPX et alertes
 
@@ -72,7 +80,7 @@ Le JSON indique la distance GPX, le D+, chaque marqueur avec son km, son altitud
 
 ## Références Gallica
 
-Une référence `<ref>{{Article|...}}</ref>` est ajoutée à la fin du chapeau. Le point final de la troisième phrase est placé **après la balise fermante**, sous la forme `… phrase <ref>…</ref>.`, sans point avant la référence ni double punctuation. Son URL est lue dans `{{lien.article.reference.parcours}}`. Si ce champ est vide, le code remonte dans la même édition jusqu’à la première étape précédente possédant une référence et utilise **sa date**, pas celle de l’étape courante.
+Une référence `<ref name=":0">{{Article|...}}</ref>` est ajoutée à la fin du chapeau et réutilisée dans la légende du tableau détaillé par `<ref name=":0" />`. Le point final de la troisième phrase est placé **après la balise fermante**, sous la forme `… phrase <ref name=":0">…</ref>.`, sans point avant la référence ni double punctuation. Son URL est lue dans `{{lien.article.reference.parcours}}`. Si ce champ est vide, le code remonte dans la même édition jusqu’à la première étape précédente possédant une référence et utilise **sa date**, pas celle de l’étape courante.
 
 L’identifiant ark et le numéro de page sont extraits de l’URL Gallica : par exemple, `bd6t51013071/f4.item` produit `pages=4` et `{{Gallica|id=bd6t51013071/f4}}`. Les dates `jj/mm/aaaa` et ISO sont acceptées. Une URL ou une date inexploitable entraîne l’omission de la référence avec un avertissement.
 

@@ -67,6 +67,7 @@ from moteur_parcours import (
     _warn,
     chercher_gpx,
     get_stage_row,
+    get_territoires_for_stage,
     load_data,
     nombre_en_lettres_feminin,
     normalize_id,
@@ -131,65 +132,6 @@ TYPE_PLURAL_PREFIX = {
     "region": "des régions",
 }
 
-TERRITOIRES_PLURIELS = {
-    "alpes-de-haute-provence", "alpes-maritimes", "ardennes", "asturies",
-    "basses-alpes", "basses-pyrenees", "bouches-du-rhone", "cotes-d'armor",
-    "cotes-du-nord", "deux-sevres", "grisons", "hautes-alpes",
-    "hautes-pyrenees", "hauts-de-seine", "iles baleares", "landes",
-    "pyrenees-atlantiques", "pyrenees-orientales", "vosges", "west midlands",
-    "yvelines",
-}
-
-TERRITOIRES_MASCULINS = {
-    "bas-rhin", "brabant flamand", "brabant wallon", "calvados", "cantal",
-    "cher", "danemark du nord", "doubs", "finistere", "gard", "gers",
-    "haut-rhin", "jura", "jutland central", "jutland du sud", "loir-et-cher",
-    "loiret", "lot", "lot-et-garonne", "morbihan", "nord", "north yorkshire",
-    "pas-de-calais", "puy-de-dome", "rhone", "south yorkshire", "sud sardaigne",
-    "tarn", "tarn-et-garonne", "territoire de belfort", "tessin", "val-d'oise",
-    "val-de-marne", "valais", "var", "vaucluse", "west sussex", "west yorkshire",
-}
-
-TERRITOIRES_SANS_ELISION = {
-    "aberdeenshire", "anglesey (ynys mon)", "angus", "argyll and bute",
-    "ascoli piceno", "ayrshire (divise en 3)", "east riding of yorkshire",
-    "inverness-shire", "isernia", "oristano", "udine",
-}
-
-PREPOSITIONS_TERRITOIRES_EXCEPTIONS = {
-    "paris": "de",
-    "la reunion": "de",
-    "mayotte": "de",
-    "alava": "de l'",
-    "east lothian": "de l'",
-    "east sussex": "de l'",
-    "luxembourg (pays)": "du",
-}
-
-
-def _elision_territoire(nom_normalise: str) -> bool:
-    premier_mot = nom_normalise.split(" ")[0] if nom_normalise else ""
-    if not premier_mot:
-        return False
-    if premier_mot.startswith("h"):
-        return nom_normalise == "herault"
-    return premier_mot[0] in "aeiouyœæ"
-
-
-def _preposition_territoire(nom: str, type_territoire: str) -> str:
-    cle = _norm_txt(nom)
-    type_normalise = _norm_txt(type_territoire)
-    if cle in PREPOSITIONS_TERRITOIRES_EXCEPTIONS:
-        return PREPOSITIONS_TERRITOIRES_EXCEPTIONS[cle]
-    if cle in TERRITOIRES_PLURIELS:
-        return "des"
-    if cle in TERRITOIRES_MASCULINS:
-        return "du"
-    if cle not in TERRITOIRES_SANS_ELISION and _elision_territoire(cle):
-        return "de l'" if type_normalise == "departement" else "d'"
-    return "de la" if type_normalise == "departement" else "de"
-
-
 # Classements mentionnés dans la phrase "Au départ de l'étape, ...", dans
 # l'ordre d'apparition. Pour chacun : colonne du leader, de sa nationalité
 # et de son équipe (None = non applicable), et le libellé de la mention.
@@ -221,34 +163,6 @@ CLASSEMENTS_DEPART = [
 
 # Nationalités commençant par un "h" aspiré (pas d'élision : "le Hongrois").
 NATIONALITES_H_ASPIRE = {"hongrois", "hongroise", "haïtien", "haïtienne"}
-
-def get_territoires_for_stage(df: pd.DataFrame, id_etape: str) -> list:
-    """
-    Retourne la liste des territoires traversés par l'étape, triée par
-    {{ordre.territoire}}, sous forme de dicts {nom, type, preposition,
-    wikicode}. Ne garde que les lignes marquées valides
-    ({{validite.nom.territoire}} coché).
-    """
-    id_etape = normalize_id(id_etape)
-    subset = df[df["{{id.etape}}"] == id_etape].copy()
-    if subset.empty:
-        return []
-
-    subset = subset[subset["{{validite.nom.territoire}}"].apply(_is_checked)]
-    subset["_ordre"] = subset["{{ordre.territoire}}"].apply(lambda v: int(_clean(v)))
-    subset = subset.sort_values("_ordre")
-
-    territoires = []
-    for _, r in subset.iterrows():
-        nom = _clean(r["{{nom.territoire}}"])
-        type_territoire = _clean(r["{{type.territoire}}"])
-        territoires.append({
-            "nom": nom,
-            "type": type_territoire,
-            "preposition": _preposition_territoire(nom, type_territoire),
-            "wikicode": _clean(r["{{wikicode.territoire}}"]),
-        })
-    return territoires
 
 def get_lieux_for_stage(df: pd.DataFrame, id_etape: str) -> list:
     """
@@ -1224,7 +1138,7 @@ def generate_article_wikicode(df_etapes: pd.DataFrame, df_territoires: pd.DataFr
 
     # ---- Analyse du parcours (GPX). Règle : une valeur renseignée dans la base l'emporte
     # sur l'analyse du GPX (type d'étape, profil, relief, route, arrivée).
-    parcours = preparer_parcours(row, df_etapes, df_lieux, id_etape, gpx_override)
+    parcours = preparer_parcours(row, df_etapes, df_lieux, id_etape, gpx_override, df_territoires)
     if _is_na(type_etape) and parcours["typologie"]:
         type_etape = parcours["typologie"]
     if parcours.get("description_synthetique"):

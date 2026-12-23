@@ -3,6 +3,7 @@ import unittest
 import pandas as pd
 
 import generateur_wikicode_etape as article
+import moteur_parcours as moteur
 
 
 class TerritoiresTest(unittest.TestCase):
@@ -56,7 +57,7 @@ class TerritoiresTest(unittest.TestCase):
         for nom, type_territoire, attendu in cas:
             with self.subTest(territoire=nom):
                 self.assertEqual(
-                    article._preposition_territoire(nom, type_territoire), attendu,
+                    moteur._preposition_territoire(nom, type_territoire), attendu,
                 )
 
     def test_les_phrases_generes_restent_inchangees(self):
@@ -64,13 +65,13 @@ class TerritoiresTest(unittest.TestCase):
             {
                 "nom": "Seine",
                 "type": "département",
-                "preposition": article._preposition_territoire("Seine", "département"),
+                "preposition": moteur._preposition_territoire("Seine", "département"),
                 "wikicode": "[[Seine (département)|Seine]]",
             },
             {
                 "nom": "Nord",
                 "type": "département",
-                "preposition": article._preposition_territoire("Nord", "département"),
+                "preposition": moteur._preposition_territoire("Nord", "département"),
                 "wikicode": "[[Nord (département français)|Nord]]",
             },
         ]
@@ -82,14 +83,14 @@ class TerritoiresTest(unittest.TestCase):
         luxembourg = [{
             "nom": "Luxembourg (pays)",
             "type": "/",
-            "preposition": article._preposition_territoire("Luxembourg (pays)", "/"),
+            "preposition": moteur._preposition_territoire("Luxembourg (pays)", "/"),
             "wikicode": "[[Luxembourg]]",
         }]
         self.assertEqual(article.build_territoires_phrase(luxembourg), "du [[Luxembourg]]")
         hainaut = [{
             "nom": "Hainaut",
             "type": "province",
-            "preposition": article._preposition_territoire("Hainaut", "province"),
+            "preposition": moteur._preposition_territoire("Hainaut", "province"),
             "wikicode": "[[Province de Hainaut|Hainaut]] (Belgique)",
         }]
         self.assertEqual(

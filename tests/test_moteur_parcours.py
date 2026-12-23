@@ -240,7 +240,7 @@ class MoteurCommunTest(unittest.TestCase):
         })
         reference = moteur._reference_parcours(row, pd.DataFrame([row]))
         attendu = (
-            "<ref>{{Article|langue=fr|titre=Itinéraire de l'étape.|"
+            "<ref name=\":0\">{{Article|langue=fr|titre=Itinéraire de l'étape.|"
             "périodique=L'Équipe : le stade, l'air, la route|pages=4|date=27 juin 1952|"
             "lire en ligne={{Gallica|id=bd6t51013071/f4}}|accès url=libre}}</ref>"
         )
@@ -738,6 +738,7 @@ class MoteurCommunTest(unittest.TestCase):
             "{{id.étape}}": ["0602", "0602", "0602"],
             "{{kilometrage}}": ["20", "20", "80"],
             "{{nom.commune}}": ["Boucle", "Boucle", "Boucle"],
+            "{{departement.commune}}": ["Boucle", "Boucle", "Boucle"],
             "{{article.wikipédia.lieu.traversee}}": ["Boucle", "Boucle", "Boucle"],
             "{{selection.lieu.intro}}": ["", "", ""],
             "{{selection.lieux.carte}}": ["TRUE", "", "FALSE"],
@@ -748,6 +749,7 @@ class MoteurCommunTest(unittest.TestCase):
         lieux = moteur.get_tous_lieux_for_stage(pd.DataFrame(colonnes), "0602")
         self.assertEqual([lieu["km"] for lieu in lieux], [20, 80])
         self.assertEqual(lieux[0]["code_insee"], "12345")
+        self.assertEqual(lieux[0]["departement"], "Boucle")
         self.assertTrue(lieux[0]["carte"])
         self.assertFalse(lieux[1]["carte"])
         self.assertTrue(lieux[0]["col_montagne"])

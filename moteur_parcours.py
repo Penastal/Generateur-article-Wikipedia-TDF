@@ -277,6 +277,94 @@ def _is_checked(value) -> bool:
     return v in ("TRUE", "VRAI", "OUI", "1", "X", "✅")
 
 
+TERRITOIRES_PLURIELS = {
+    "alpes-de-haute-provence", "alpes-maritimes", "ardennes", "asturies",
+    "basses-alpes", "basses-pyrenees", "bouches-du-rhone", "cotes-d'armor",
+    "cotes-du-nord", "deux-sevres", "grisons", "hautes-alpes",
+    "hautes-pyrenees", "hauts-de-seine", "iles baleares", "landes",
+    "pyrenees-atlantiques", "pyrenees-orientales", "vosges", "west midlands",
+    "yvelines",
+}
+
+TERRITOIRES_MASCULINS = {
+    "bas-rhin", "brabant flamand", "brabant wallon", "calvados", "cantal",
+    "cher", "danemark du nord", "doubs", "finistere", "gard", "gers",
+    "haut-rhin", "jura", "jutland central", "jutland du sud", "loir-et-cher",
+    "loiret", "lot", "lot-et-garonne", "morbihan", "nord", "north yorkshire",
+    "pas-de-calais", "puy-de-dome", "rhone", "south yorkshire", "sud sardaigne",
+    "tarn", "tarn-et-garonne", "territoire de belfort", "tessin", "val-d'oise",
+    "val-de-marne", "valais", "var", "vaucluse", "west sussex", "west yorkshire",
+}
+
+TERRITOIRES_SANS_ELISION = {
+    "aberdeenshire", "anglesey (ynys mon)", "angus", "argyll and bute",
+    "ascoli piceno", "ayrshire (divise en 3)", "east riding of yorkshire",
+    "inverness-shire", "isernia", "oristano", "udine",
+}
+
+PREPOSITIONS_TERRITOIRES_EXCEPTIONS = {
+    "paris": "de",
+    "la reunion": "de",
+    "mayotte": "de",
+    "alava": "de l'",
+    "east lothian": "de l'",
+    "east sussex": "de l'",
+    "luxembourg (pays)": "du",
+}
+
+
+def _elision_territoire(nom_normalise: str) -> bool:
+    premier_mot = nom_normalise.split(" ")[0] if nom_normalise else ""
+    if not premier_mot:
+        return False
+    if premier_mot.startswith("h"):
+        return nom_normalise == "herault"
+    return premier_mot[0] in "aeiouyœæ"
+
+
+def _preposition_territoire(nom: str, type_territoire: str) -> str:
+    cle = _norm_txt(nom)
+    type_normalise = _norm_txt(type_territoire)
+    if cle in PREPOSITIONS_TERRITOIRES_EXCEPTIONS:
+        return PREPOSITIONS_TERRITOIRES_EXCEPTIONS[cle]
+    if cle in TERRITOIRES_PLURIELS:
+        return "des"
+    if cle in TERRITOIRES_MASCULINS:
+        return "du"
+    if cle not in TERRITOIRES_SANS_ELISION and _elision_territoire(cle):
+        return "de l'" if type_normalise == "departement" else "d'"
+    return "de la" if type_normalise == "departement" else "de"
+
+
+def get_territoires_for_stage(df: pd.DataFrame, id_etape: str) -> list:
+    """
+    Retourne la liste des territoires traversés par l'étape, triée par
+    {{ordre.territoire}}, sous forme de dicts {nom, type, preposition,
+    wikicode}. Ne garde que les lignes marquées valides
+    ({{validite.nom.territoire}} coché).
+    """
+    id_etape = normalize_id(id_etape)
+    subset = df[df["{{id.etape}}"] == id_etape].copy()
+    if subset.empty:
+        return []
+
+    subset = subset[subset["{{validite.nom.territoire}}"].apply(_is_checked)]
+    subset["_ordre"] = subset["{{ordre.territoire}}"].apply(lambda v: int(_clean(v)))
+    subset = subset.sort_values("_ordre")
+
+    territoires = []
+    for _, r in subset.iterrows():
+        nom = _clean(r["{{nom.territoire}}"])
+        type_territoire = _clean(r["{{type.territoire}}"])
+        territoires.append({
+            "nom": nom,
+            "type": type_territoire,
+            "preposition": _preposition_territoire(nom, type_territoire),
+            "wikicode": _clean(r["{{wikicode.territoire}}"]),
+        })
+    return territoires
+
+
 _UNITES = ["zéro", "un", "deux", "trois", "quatre", "cinq", "six", "sept", "huit",
            "neuf", "dix", "onze", "douze", "treize", "quatorze", "quinze", "seize"]
 
@@ -2871,6 +2959,7 @@ def get_tous_lieux_for_stage(df: pd.DataFrame, id_etape: str) -> list:
         lieux.append({
             "km": km,
             "ville": commune,
+            "departement": _get(r, "{{departement.commune}}"),
             "lieu_passage": _get(r, "{{lieu.passage}}"),
             "page": _get(r, "{{article.wikipédia.lieu.traversee}}") or commune,
             "wikicode": _get(r, "{{wikicode.lieu.passage}}"),
@@ -3004,9 +3093,13 @@ def _parametres_gallica(url: str) -> tuple[int, str]:
     return numero, f"{ark.group(1)}/f{numero}"
 
 
+NOM_REFERENCE_PARCOURS = ":0"
+
+
 def _reference_gallica(page: int, date: str, gallica_id: str) -> str:
     return (
-        "<ref>{{Article|langue=fr|titre=Itinéraire de l'étape.|"
+        f'<ref name="{NOM_REFERENCE_PARCOURS}">'
+        "{{Article|langue=fr|titre=Itinéraire de l'étape.|"
         "périodique=L'Équipe : le stade, l'air, la route|pages="
         + str(page)
         + "|date="
@@ -3073,9 +3166,14 @@ def lire_valeurs_base(row) -> dict:
     }
 
 
-def construire_fiche(row, df_etapes: pd.DataFrame, df_lieux: pd.DataFrame, id_etape: str) -> dict:
+def construire_fiche(row, df_etapes: pd.DataFrame, df_lieux: pd.DataFrame, id_etape: str,
+                     df_territoires: pd.DataFrame | None = None) -> dict:
     """Données de la base nécessaires au texte du parcours (voir presenter())."""
     annee = _to_int(_get(row, "Edition"))
+    try:
+        position_etape = _to_int(_get(row, "{{position.etape}}"))
+    except ValueError:
+        position_etape = None
 
     def extremite(depart: bool) -> dict:
         s = "depart" if depart else "arrivee"
@@ -3114,6 +3212,11 @@ def construire_fiche(row, df_etapes: pd.DataFrame, df_lieux: pd.DataFrame, id_et
         "longueur_officielle_km": distance,
         **_statistiques_distance_similarites(df_etapes, annee, _get(row, "{{type.etape}}")),
         "reference_parcours": _reference_parcours(row, df_etapes),
+        "position_etape": position_etape,
+        "territoires": (
+            get_territoires_for_stage(df_territoires, id_etape)
+            if df_territoires is not None and not df_territoires.empty else []
+        ),
         "lieux": get_tous_lieux_for_stage(df_lieux, id_etape),
     }
 
@@ -3126,11 +3229,12 @@ def type_force_depuis_base(type_etape: str):
     return None
 
 
-def preparer_parcours(row, df_etapes, df_lieux, id_etape: str, gpx_override=None) -> dict:
+def preparer_parcours(row, df_etapes, df_lieux, id_etape: str, gpx_override=None,
+                      df_territoires=None) -> dict:
     """Analyse le GPX de l'étape et rédige le texte du parcours. Ne plante jamais :
     en cas de problème, avertit et ne produit que ce que la base permet."""
     base = lire_valeurs_base(row)
-    fiche = construire_fiche(row, df_etapes, df_lieux, id_etape)
+    fiche = construire_fiche(row, df_etapes, df_lieux, id_etape, df_territoires)
     type_force = type_force_depuis_base(base.get("type_etape") or "")
 
     if gpx_override:
@@ -3173,9 +3277,145 @@ def preparer_parcours(row, df_etapes, df_lieux, id_etape: str, gpx_override=None
     res["raison_sans_gpx"] = "" if chemin else raison
     res["base"] = base
     res["geocodage"] = diagnostic_geocodage
+    res["tableau_parcours"] = tableau_parcours(fiche)
     DIAGNOSTIC.clear()
     DIAGNOSTIC.update(res)
     return res
+
+
+def _alias_territoire(value) -> set[str]:
+    brut = _clean(value)
+    if not brut:
+        return set()
+    sans_parentheses = re.sub(r"\([^)]*\)", " ", brut)
+    alias = {_norm_txt(brut), _norm_txt(sans_parentheses)}
+    prefixes = (
+        "province de ", "province du ", "province d'", "province d’",
+        "region de ", "departement de la ", "departement du ",
+        "departement des ", "departement de l'", "departement d'",
+        "departement d’",
+    )
+    for candidat in (brut, sans_parentheses):
+        normalise = _norm_txt(candidat)
+        for prefixe in prefixes:
+            if normalise.startswith(prefixe):
+                alias.add(normalise[len(prefixe):].strip())
+    return {valeur for valeur in alias if valeur}
+
+
+def _label_territoire_table(territoire: dict) -> str:
+    nom = _clean(territoire.get("nom"))
+    type_brut = _clean(territoire.get("type"))
+    type_normalise = _norm_txt(type_brut)
+    if not type_brut or type_normalise == "/":
+        label = nom
+    else:
+        types = {"region": "Région", "région": "Région", "länder": "Land"}
+        type_label = types.get(type_normalise, type_brut)
+        type_label = type_label[:1].upper() + type_label[1:]
+        preposition = _clean(territoire.get("preposition")) or _preposition_territoire(
+            nom, type_brut,
+        )
+        jointure = (
+            f"{preposition}{nom}"
+            if preposition.endswith(("'", "’")) else f"{preposition} {nom}"
+        )
+        label = f"{type_label} {jointure}"
+    wikicode = _clean(territoire.get("wikicode"))
+    correspondance = _LIEN_WIKI.search(wikicode)
+    if not correspondance:
+        return label
+    cible = correspondance.group(1).strip()
+    suffixe = wikicode[correspondance.end():].strip()
+    lien = f"[[{cible}|{label}]]"
+    return f"{lien} {suffixe}" if suffixe else lien
+
+
+def _texte_lieu_table(lieu: dict, gras: bool) -> str:
+    texte = _clean(lieu.get("wikicode"))
+    if not texte:
+        page = _clean(lieu.get("page"))
+        texte = f"[[{page}]]" if page else _clean(
+            lieu.get("ville") or lieu.get("lieu_passage") or "Lieu sans nom",
+        )
+    return f"'''{texte}'''" if gras else texte
+
+
+def _texte_km_table(km: float, gras: bool) -> str:
+    texte = fr(float(km))
+    return f"'''{texte}'''" if gras else texte
+
+
+def tableau_parcours(fiche: dict) -> str:
+    lieux = sorted(fiche.get("lieux", []), key=lambda lieu: lieu["km"])
+    if not lieux:
+        return ""
+    index = {}
+    for territoire in fiche.get("territoires", []):
+        for alias in _alias_territoire(territoire.get("nom")):
+            index.setdefault(alias, territoire)
+    groupes = {}
+    non_reconnus = set()
+    for position, lieu in enumerate(lieux):
+        brut = _clean(lieu.get("departement"))
+        correspondance = None
+        for alias in sorted(_alias_territoire(brut)):
+            if alias in index:
+                correspondance = index[alias]
+                break
+        nom_groupe = (
+            _clean(correspondance.get("nom")) if correspondance
+            else brut or "Territoire non renseigné"
+        )
+        if nom_groupe not in groupes:
+            groupes[nom_groupe] = {
+                "territoire": correspondance,
+                "nom": nom_groupe,
+                "lieux": [],
+            }
+        groupes[nom_groupe]["lieux"].append((position, lieu))
+        if correspondance is None:
+            non_reconnus.add(nom_groupe)
+    position_etape = fiche.get("position_etape")
+    if position_etape == 0:
+        titre = "Détail du parcours du prologue"
+    elif position_etape is not None:
+        ordinal = "1re" if position_etape == 1 else f"{position_etape}e"
+        titre = "Détail du parcours de la {{" + ordinal + "}} étape"
+    else:
+        titre = "Détail du parcours de l'étape"
+    reference = (
+        f'<ref name="{NOM_REFERENCE_PARCOURS}" />'
+        if fiche.get("reference_parcours") else ""
+    )
+    lignes = [
+        '{| class="wikitable" style="line-height:1.3; font-size:90%;"',
+        f"|+{titre}{reference}",
+        "! Territoire !! Lieu !! km",
+    ]
+    for groupe in groupes.values():
+        territoire = groupe["territoire"]
+        label = _label_territoire_table(territoire) if territoire else groupe["nom"]
+        textes_lieux = []
+        textes_km = []
+        for position, lieu in groupe["lieux"]:
+            gras = position in (0, len(lieux) - 1)
+            textes_lieux.append(_texte_lieu_table(lieu, gras))
+            textes_km.append(_texte_km_table(lieu["km"], gras))
+        lignes.extend([
+            "|-",
+            f"| '''{label}'''",
+            "| " + "<br>".join(textes_lieux),
+            '| align="right" | ' + "<br>".join(textes_km),
+        ])
+    lignes.append("|}")
+    if non_reconnus:
+        _warn(
+            "Territoires non reconnus dans le tableau du parcours : "
+            + ", ".join(sorted(non_reconnus))
+            + " ; libellé brut conservé sans lien."
+        )
+    return "\n".join(lignes)
 
 
 def section_parcours(parcours: dict) -> str:
@@ -3185,6 +3425,9 @@ def section_parcours(parcours: dict) -> str:
             f"<!-- Profil du parcours non analysé : {parcours['raison_sans_gpx']}. -->")
     for alerte in parcours.get("alertes", []):
         texte = (texte + "\n\n" if texte else "") + f"<!-- Alerte parcours : {alerte} -->"
+    tableau = parcours.get("tableau_parcours", "")
+    if tableau:
+        texte = (texte + "\n\n" if texte else "") + tableau
     return f"== Parcours de l'étape ==\n{texte}"
 
 
@@ -3192,11 +3435,12 @@ def section_parcours(parcours: dict) -> str:
 # PROGRAMME PRINCIPAL
 # ==========================================================================
 
-def generer_section_parcours(df_etapes, df_lieux, id_etape: str, gpx_override=None) -> str:
+def generer_section_parcours(df_etapes, df_lieux, id_etape: str, gpx_override=None,
+                             df_territoires=None) -> str:
     """Wikicode de la section « Parcours de l'étape » pour un id d'étape."""
     id_etape = normalize_id(id_etape)
     row = get_stage_row(df_etapes, id_etape)
-    parcours = preparer_parcours(row, df_etapes, df_lieux, id_etape, gpx_override)
+    parcours = preparer_parcours(row, df_etapes, df_lieux, id_etape, gpx_override, df_territoires)
     return section_parcours(parcours)
 
 
