@@ -759,6 +759,131 @@ class MoteurCommunTest(unittest.TestCase):
         self.assertFalse(lieux[1]["col_montagne"])
         self.assertEqual(lieux[1]["categorie_col"], "4")
 
+    def test_la_geolocalisation_manuelle_lit_les_coordonnees_et_ignore_les_booleens(self):
+        self.assertEqual(
+            moteur._coordonnees_manuelles("45.114035, 6.005920"),
+            (45.114035, 6.00592),
+        )
+        for valeur in (None, "", float("nan"), False, True, "FALSE", "TRUE"):
+            with self.subTest(valeur=valeur):
+                self.assertIsNone(moteur._coordonnees_manuelles(valeur))
+        for valeur in ("45.114035", "91, 6", "abc, 6", "45, 6, 7"):
+            with self.subTest(valeur=valeur):
+                self.assertIsNone(moteur._coordonnees_manuelles(valeur))
+
+    def test_la_colonne_geolocalisation_manuelle_est_lue_dans_les_lieux(self):
+        colonnes = {
+            "{{id.étape}}": ["0609", "0609"],
+            "{{kilometrage}}": ["42", "43"],
+            "{{nom.commune}}": ["Le Bourg-d'Oisans", "Le Bourg-d'Oisans"],
+            "{{geolocalisation.manuelle}}": ["45.114035, 6.005920", "FALSE"],
+        }
+        lieux = moteur.get_tous_lieux_for_stage(pd.DataFrame(colonnes), "0609")
+        self.assertEqual(
+            [lieu["geolocalisation_manuelle"] for lieu in lieux],
+            ["45.114035, 6.005920", "FALSE"],
+        )
+
+    def test_la_geolocalisation_manuelle_evite_le_reseau_et_alimente_le_diagnostic(self):
+        lieu = {
+            "km": 42,
+            "ville": "Rochetaillée",
+            "page": "Le Bourg-d'Oisans",
+            "nom_complet": "Rochetaillée (Le Bourg-d'Oisans)",
+            "code_insee": "38052",
+            "geolocalisation_manuelle": "45.114035, 6.005920",
+        }
+
+        def interdit(url):
+            raise AssertionError("une coordonnée manuelle ne doit pas appeler le réseau")
+
+        with tempfile.TemporaryDirectory() as dossier:
+            cache = Path(dossier) / "geocodage.json"
+            with contextlib.redirect_stderr(io.StringIO()):
+                lieux, diagnostic = moteur.geocoder_lieux(
+                    [lieu], cache_path=cache, telechargeur=interdit,
+                )
+            self.assertFalse(cache.exists())
+        self.assertEqual(lieux[0]["lat"], 45.114035)
+        self.assertEqual(lieux[0]["lon"], 6.00592)
+        self.assertEqual(lieux[0]["source_geocodage"], "BDD")
+        self.assertEqual(lieux[0]["statut_geocodage"], "geolocalisation_manuelle")
+        self.assertEqual(diagnostic["nb_geolocalisations_manuelles"], 1)
+        self.assertEqual(diagnostic["geolocalisations_manuelles"], [{
+            "ville": "Rochetaillée", "lat": 45.114035, "lon": 6.00592,
+        }])
+        self.assertEqual(diagnostic["avertissements"], [])
+
+    def test_une_geolocalisation_invalide_avertit_mais_un_false_reste_ignore(self):
+        lieux = [
+            {
+                "km": 42, "ville": "Invalide", "page": "Invalide",
+                "geolocalisation_manuelle": "45.114035",
+            },
+            {
+                "km": 50, "ville": "Sans coordonnée", "page": "Sans coordonnée",
+                "geolocalisation_manuelle": "FALSE",
+            },
+        ]
+
+        def telecharger(url):
+            nom = "Invalide" if "Invalide" in url else "Sans coordonnée"
+            lat = 45.0 if nom == "Invalide" else 46.0
+            return json.dumps([{
+                "nom": nom, "code": "",
+                "centre": {"coordinates": [6.0, lat]},
+            }]).encode()
+
+        with tempfile.TemporaryDirectory() as dossier:
+            with contextlib.redirect_stderr(io.StringIO()):
+                resolus, diagnostic = moteur.geocoder_lieux(
+                    lieux, cache_path=Path(dossier) / "cache.json",
+                    telechargeur=telecharger,
+                )
+        self.assertEqual([lieu["lat"] for lieu in resolus], [45.0, 46.0])
+        self.assertTrue(all(
+            lieu["statut_geocodage"] == "nom_seul" for lieu in resolus
+        ))
+        self.assertEqual(diagnostic["nb_geolocalisations_manuelles"], 0)
+        self.assertEqual(len(diagnostic["avertissements"]), 1)
+        self.assertIn("Invalide", diagnostic["avertissements"][0])
+        self.assertIn("invalide", diagnostic["avertissements"][0])
+        self.assertNotIn("Sans coordonnée", diagnostic["avertissements"][0])
+
+    def test_une_ancre_manuelle_conserve_sa_source_dans_le_recalage(self):
+        points = [moteur.Point(45, 6 + i * 0.01, 100) for i in range(101)]
+        cum = [0.0]
+        for i in range(1, len(points)):
+            cum.append(cum[-1] + moteur.haversine_km(points[i - 1], points[i]))
+        lieux = [
+            {
+                "km": 20, "ville": "Automatique", "page": "Automatique",
+                "lat": points[20].lat, "lon": points[20].lon,
+                "source_geocodage": "geo.api.gouv.fr",
+                "statut_geocodage": "code_insee_valide",
+            },
+            {
+                "km": 60, "ville": "Rochetaillée", "page": "Rochetaillée",
+                "lat": points[60].lat, "lon": points[60].lon,
+                "source_geocodage": "BDD",
+                "statut_geocodage": "geolocalisation_manuelle",
+            },
+        ]
+        recalage = moteur.construire_recalage(points, cum, lieux, 100)
+        self.assertEqual(recalage.diagnostic["nb_ancres_manuelles"], 1)
+        manuelle = recalage.diagnostic["ancres_manuelles"][0]
+        self.assertEqual(manuelle["ville"], "Rochetaillée")
+        self.assertTrue(manuelle["geolocalisation_manuelle"])
+        self.assertEqual(manuelle["source_geocodage"], "BDD")
+        self.assertEqual(manuelle["lat"], points[60].lat)
+        self.assertEqual(manuelle["lon"], points[60].lon)
+        automatique = next(
+            ancre for ancre in recalage.ancres if ancre["ville"] == "Automatique"
+        )
+        self.assertFalse(automatique.get("geolocalisation_manuelle", False))
+        self.assertAlmostEqual(recalage.vers_gpx(20), cum[20])
+        self.assertAlmostEqual(recalage.vers_gpx(60), cum[60])
+
     @staticmethod
     def _fiche():
         return {

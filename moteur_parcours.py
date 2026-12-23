@@ -1571,6 +1571,22 @@ def _coordonnees_lieu(lieu: dict) -> tuple[float, float] | None:
     return lat, lon
 
 
+def _coordonnees_manuelles(value) -> tuple[float, float] | None:
+    brut = _clean(value)
+    if not brut or brut.upper() in ("TRUE", "FALSE"):
+        return None
+    morceaux = [morceau.strip() for morceau in brut.split(",")]
+    if len(morceaux) != 2:
+        return None
+    try:
+        lat, lon = (float(morceau) for morceau in morceaux)
+    except ValueError:
+        return None
+    if not (-90 <= lat <= 90 and -180 <= lon <= 180):
+        return None
+    return lat, lon
+
+
 def _candidats_lieu_gpx(lieu: dict, points: list[Point], cum: list[float]) -> list[dict]:
     coordonnees = _coordonnees_lieu(lieu)
     if coordonnees is None or len(points) < 2:
@@ -1653,7 +1669,15 @@ def associer_lieux_gpx(lieux: list[dict], points: list[Point], cum: list[float],
                 "residu_lineaire_km": residu,
                 "confiance": confiance,
                 "index": candidat["index"],
+                "source_geocodage": _clean(lieu.get("source_geocodage")),
+                "statut_geocodage": _clean(lieu.get("statut_geocodage")),
             }
+            if ancre["statut_geocodage"] == "geolocalisation_manuelle":
+                ancre.update({
+                    "geolocalisation_manuelle": True,
+                    "lat": lieu["lat"],
+                    "lon": lieu["lon"],
+                })
             nouveaux.append({
                 "cout": cout,
                 "ancres": etat["ancres"] + [ancre],
@@ -1729,6 +1753,7 @@ def construire_recalage(points: list[Point], cum_gpx: list[float], lieux: list[d
             )
             ancre["residu_interpolation_km"] = ancre["km_officiel"] - predit
     non_geocodes = [lieu["ville"] for lieu in lieux if _coordonnees_lieu(lieu) is None]
+    ancres_manuelles = [ancre for ancre in ancres if ancre.get("geolocalisation_manuelle")]
     diagnostic.update({
         "methode": "ancres_geographiees" if len(ancres) > 2 else "lineaire",
         "distance_gpx_km": cum_gpx[-1],
@@ -1737,6 +1762,8 @@ def construire_recalage(points: list[Point], cum_gpx: list[float], lieux: list[d
         "nb_lieux": len(lieux),
         "nb_lieux_geocodes": sum(_coordonnees_lieu(lieu) is not None for lieu in lieux),
         "nb_ancres_interieures": max(0, len(ancres) - 2),
+        "nb_ancres_manuelles": len(ancres_manuelles),
+        "ancres_manuelles": ancres_manuelles,
         "ancres_retenues": ancres,
         "ancres_ecartees": ecartees,
         "lieux_non_geocodes": non_geocodes,
@@ -2894,8 +2921,35 @@ def geocoder_lieux(lieux: list[dict], cache_path=None, telechargeur=None,
         for lieu in copies
     ]
     modifie = False
+    avertissements_manuels = {}
+    for i, lieu in enumerate(copies):
+        brut = _clean(lieu.get("geolocalisation_manuelle"))
+        if (brut and brut.upper() not in ("TRUE", "FALSE")
+                and _coordonnees_manuelles(brut) is None):
+            avertissements_manuels[i] = (
+                f"{lieu['ville']} : géolocalisation manuelle invalide {brut!r} ; "
+                "géocodage automatique utilisé."
+            )
 
     def resoudre(i):
+        coordonnees = _coordonnees_manuelles(copies[i].get("geolocalisation_manuelle"))
+        if coordonnees is not None:
+            lat, lon = coordonnees
+            resultat = {
+                "lat": lat,
+                "lon": lon,
+                "nom_geocodage": (_clean(copies[i].get("nom_complet"))
+                                  or _clean(copies[i].get("ville"))),
+                "code_geocodage": _clean(copies[i].get("code_insee")),
+                "source_geocodage": "BDD",
+                "statut_geocodage": "geolocalisation_manuelle",
+            }
+            if points:
+                point = Point(lat, lon, None)
+                resultat["distance_trace_km"] = min(
+                    haversine_km(point, p) for p in points
+                )
+            return i, resultat, False
         if cles[i] in cache:
             return i, cache[cles[i]], False
         try:
@@ -2906,7 +2960,7 @@ def geocoder_lieux(lieux: list[dict], cache_path=None, telechargeur=None,
 
     with ThreadPoolExecutor(max_workers=min(3, max(1, len(copies)))) as pool:
         resultats = list(pool.map(resoudre, range(len(copies))))
-    avertissements = []
+    avertissements = list(avertissements_manuels.values())
     for i, resultat, nouveau in resultats:
         if resultat:
             copies[i].update(resultat)
@@ -2929,10 +2983,17 @@ def geocoder_lieux(lieux: list[dict], cache_path=None, telechargeur=None,
     if non_resolus:
         _warn("Géocodage non résolu pour : " + ", ".join(non_resolus)
               + " ; repli sur le recalage linéaire pour ces lieux.")
+    geolocalisations_manuelles = [
+        {"ville": lieu["ville"], "lat": lieu["lat"], "lon": lieu["lon"]}
+        for lieu in copies
+        if lieu.get("statut_geocodage") == "geolocalisation_manuelle"
+    ]
     diagnostic = {
         "source": "geo.api.gouv.fr et Wikidata",
         "nb_lieux": len(copies),
         "nb_geocodes": len(copies) - len(non_resolus),
+        "nb_geolocalisations_manuelles": len(geolocalisations_manuelles),
+        "geolocalisations_manuelles": geolocalisations_manuelles,
         "lieux_non_resolus": non_resolus,
         "avertissements": avertissements,
     }
@@ -2969,6 +3030,7 @@ def get_tous_lieux_for_stage(df: pd.DataFrame, id_etape: str) -> list:
             "col_montagne": _is_checked(_get(r, "{{col.montagne}}")),
             "categorie_col": _get(r, "{{categorie.col}}"),
             "code_insee": _get(r, "{{code.insee.commune}}"),
+            "geolocalisation_manuelle": _get(r, "{{geolocalisation.manuelle}}"),
         })
     return sorted(lieux, key=lambda l: l["km"])
 
@@ -3249,6 +3311,8 @@ def preparer_parcours(row, df_etapes, df_lieux, id_etape: str, gpx_override=None
         "source": "geo.api.gouv.fr et Wikidata",
         "nb_lieux": len(fiche.get("lieux", [])),
         "nb_geocodes": 0,
+        "nb_geolocalisations_manuelles": 0,
+        "geolocalisations_manuelles": [],
         "lieux_non_resolus": [],
         "avertissements": [],
     }

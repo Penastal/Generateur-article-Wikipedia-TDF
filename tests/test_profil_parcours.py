@@ -723,6 +723,37 @@ class ProfilParcoursTest(unittest.TestCase):
         self.assertEqual(diagnostic["kilometrage"], "GPX")
         self.assertGreater(diagnostic["distance_gpx_km"], 0)
 
+    def test_le_diagnostic_du_profil_conserve_la_geolocalisation_manuelle(self):
+        points = self._points()
+        cum = self._cum(points)
+        lieux = [{
+            "km": 40,
+            "ville": "Le Bourg-d'Oisans",
+            "nom_complet": "Rochetaillée (Le Bourg-d'Oisans)",
+            "carte": True,
+            "lat": points[40].lat,
+            "lon": points[40].lon,
+            "source_geocodage": "BDD",
+            "statut_geocodage": "geolocalisation_manuelle",
+        }]
+        profil = construire_profil(
+            points, [], lieux, self._fiche(),
+            {"geolocalisations_manuelles": [{
+                "ville": "Rochetaillée",
+                "lat": points[40].lat,
+                "lon": points[40].lon,
+            }]},
+        )
+        manuelles = profil["diagnostic"]["geolocalisations_manuelles"]
+        self.assertEqual(len(manuelles), 1)
+        self.assertEqual(manuelles[0]["nom"], "Rochetaillée (Le Bourg-d'Oisans)")
+        self.assertEqual(manuelles[0]["lat"], points[40].lat)
+        self.assertEqual(manuelles[0]["lon"], points[40].lon)
+        self.assertAlmostEqual(manuelles[0]["km_gpx"], cum[40])
+        ancre = profil["diagnostic"]["association"]["ancres"][0]
+        self.assertTrue(ancre["geolocalisation_manuelle"])
+        self.assertEqual(ancre["source_geocodage"], "BDD")
+
 
 if __name__ == "__main__":
     unittest.main()

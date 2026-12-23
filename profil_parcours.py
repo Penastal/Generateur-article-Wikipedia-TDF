@@ -191,6 +191,17 @@ def construire_profil(points: list[Point], waypoints: list[dict], lieux: list[di
         "lieux_principaux_non_positionnes": non_positionnes,
         "cols_sans_nom_bdd": cols_sans_nom,
         "cols_bdd_non_associes": cols_non_associes,
+        "geolocalisations_manuelles": [
+            {
+                "nom": _nom_lieu(lieu),
+                "lat": float(lieu["lat"]),
+                "lon": float(lieu["lon"]),
+                "km_gpx": lieu.get("km_gpx"),
+            }
+            for lieu in lieux
+            if lieu.get("statut_geocodage") == "geolocalisation_manuelle"
+            and lieu.get("lat") is not None and lieu.get("lon") is not None
+        ],
         "geocodage": diagnostic_geocodage,
         "association": association,
     }
