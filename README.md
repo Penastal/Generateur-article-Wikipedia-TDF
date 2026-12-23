@@ -26,6 +26,10 @@ Saisir ensuite un identifiant d’étape, par exemple `0602`. Le classeur Google
 
 La section est affichée dans le terminal et enregistrée dans `sorties/Parcours_0602.txt`. Le fichier `sorties/Diagnostic_0602.json` accompagne cette sortie avec le détail du géocodage et du recalage. Pour générer l’article complet avec la même section, lancer `python generateur_wikicode_etape.py` et saisir le même identifiant.
 
+## Territoires dans l’introduction
+
+Le second paragraphe lit les territoires de `#2-Territoires-traverses-etapes` avec `{{id.etape}}`, `{{validite.nom.territoire}}`, `{{ordre.territoire}}`, `{{nom.territoire}}`, `{{type.territoire}}` et `{{wikicode.territoire}}`. La colonne `{{preposition.territoire}}` n’est plus lue : `_preposition_territoire()` déduit `du`, `des`, `de la`, `de l'`, `d'` ou `de` à partir du type et du nom, avec des listes explicites pour les masculins, pluriels, absences d’élision et exceptions linguistiques. Ces listes, dans `generateur_wikicode_etape.py`, doivent être enrichies si un nouveau cas apparaît. Les formes `-` ou vides de `DATA/Liste-territoires` ne sont pas interprétées comme des prépositions.
+
 ## Fichiers GPX et alertes
 
 Les chemins relatifs sont recherchés depuis la racine du projet puis depuis `gpx/`. La variable d’environnement `TDF_GPX_DIR` permet de choisir un autre dossier. Les anciens chemins Windows sont également retrouvés par nom de fichier dans ces emplacements.

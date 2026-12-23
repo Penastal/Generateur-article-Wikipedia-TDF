@@ -131,6 +131,65 @@ TYPE_PLURAL_PREFIX = {
     "region": "des régions",
 }
 
+TERRITOIRES_PLURIELS = {
+    "alpes-de-haute-provence", "alpes-maritimes", "ardennes", "asturies",
+    "basses-alpes", "basses-pyrenees", "bouches-du-rhone", "cotes-d'armor",
+    "cotes-du-nord", "deux-sevres", "grisons", "hautes-alpes",
+    "hautes-pyrenees", "hauts-de-seine", "iles baleares", "landes",
+    "pyrenees-atlantiques", "pyrenees-orientales", "vosges", "west midlands",
+    "yvelines",
+}
+
+TERRITOIRES_MASCULINS = {
+    "bas-rhin", "brabant flamand", "brabant wallon", "calvados", "cantal",
+    "cher", "danemark du nord", "doubs", "finistere", "gard", "gers",
+    "haut-rhin", "jura", "jutland central", "jutland du sud", "loir-et-cher",
+    "loiret", "lot", "lot-et-garonne", "morbihan", "nord", "north yorkshire",
+    "pas-de-calais", "puy-de-dome", "rhone", "south yorkshire", "sud sardaigne",
+    "tarn", "tarn-et-garonne", "territoire de belfort", "tessin", "val-d'oise",
+    "val-de-marne", "valais", "var", "vaucluse", "west sussex", "west yorkshire",
+}
+
+TERRITOIRES_SANS_ELISION = {
+    "aberdeenshire", "anglesey (ynys mon)", "angus", "argyll and bute",
+    "ascoli piceno", "ayrshire (divise en 3)", "east riding of yorkshire",
+    "inverness-shire", "isernia", "oristano", "udine",
+}
+
+PREPOSITIONS_TERRITOIRES_EXCEPTIONS = {
+    "paris": "de",
+    "la reunion": "de",
+    "mayotte": "de",
+    "alava": "de l'",
+    "east lothian": "de l'",
+    "east sussex": "de l'",
+    "luxembourg (pays)": "du",
+}
+
+
+def _elision_territoire(nom_normalise: str) -> bool:
+    premier_mot = nom_normalise.split(" ")[0] if nom_normalise else ""
+    if not premier_mot:
+        return False
+    if premier_mot.startswith("h"):
+        return nom_normalise == "herault"
+    return premier_mot[0] in "aeiouyœæ"
+
+
+def _preposition_territoire(nom: str, type_territoire: str) -> str:
+    cle = _norm_txt(nom)
+    type_normalise = _norm_txt(type_territoire)
+    if cle in PREPOSITIONS_TERRITOIRES_EXCEPTIONS:
+        return PREPOSITIONS_TERRITOIRES_EXCEPTIONS[cle]
+    if cle in TERRITOIRES_PLURIELS:
+        return "des"
+    if cle in TERRITOIRES_MASCULINS:
+        return "du"
+    if cle not in TERRITOIRES_SANS_ELISION and _elision_territoire(cle):
+        return "de l'" if type_normalise == "departement" else "d'"
+    return "de la" if type_normalise == "departement" else "de"
+
+
 # Classements mentionnés dans la phrase "Au départ de l'étape, ...", dans
 # l'ordre d'apparition. Pour chacun : colonne du leader, de sa nationalité
 # et de son équipe (None = non applicable), et le libellé de la mention.
@@ -181,10 +240,12 @@ def get_territoires_for_stage(df: pd.DataFrame, id_etape: str) -> list:
 
     territoires = []
     for _, r in subset.iterrows():
+        nom = _clean(r["{{nom.territoire}}"])
+        type_territoire = _clean(r["{{type.territoire}}"])
         territoires.append({
-            "nom": _clean(r["{{nom.territoire}}"]),
-            "type": _clean(r["{{type.territoire}}"]),
-            "preposition": _clean(r["{{preposition.territoire}}"]),
+            "nom": nom,
+            "type": type_territoire,
+            "preposition": _preposition_territoire(nom, type_territoire),
             "wikicode": _clean(r["{{wikicode.territoire}}"]),
         })
     return territoires
@@ -314,19 +375,6 @@ def _join_liste(items: list, sep: str = ", ", last_sep: str = " et ") -> str:
         return items[0]
     return sep.join(items[:-1]) + last_sep + items[-1]
 
-def _contract_de(article: str) -> str:
-    """Contracte 'de' + article ('le'->'du', 'la'->'de la', 'l\\''->'de l\\'', 'les'->'des')."""
-    a = article.strip().lower()
-    if a == "le":
-        return "du"
-    if a == "la":
-        return "de la"
-    if a in ("l'", "l’"):
-        return "de l'"
-    if a == "les":
-        return "des"
-    return f"de {article}"
-
 def _prep_join(preposition: str, wikicode: str) -> str:
     """Colle une préposition à son wikicode, sans espace après une apostrophe
     ("de l'" + "[[Oise]]" -> "de l'[[Oise]]", pas "de l' [[Oise]]")."""
@@ -407,7 +455,7 @@ def build_territoires_phrase(territoires: list) -> str:
             if seg_type == "/":
                 # Territoire mentionné directement (ex: un pays entier), sans
                 # mot-groupe type "département".
-                texte = _prep_join(_contract_de(it["preposition"]), it["wikicode"])
+                texte = _prep_join(it["preposition"], it["wikicode"])
             else:
                 texte = _prep_join(it["preposition"], it["wikicode"])
                 if k == 0:
