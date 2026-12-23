@@ -2961,6 +2961,7 @@ def get_tous_lieux_for_stage(df: pd.DataFrame, id_etape: str) -> list:
             "ville": commune,
             "departement": _get(r, "{{departement.commune}}"),
             "lieu_passage": _get(r, "{{lieu.passage}}"),
+            "nom_complet": _get(r, "{{nom.complet.lieu}}"),
             "page": _get(r, "{{article.wikipédia.lieu.traversee}}") or commune,
             "wikicode": _get(r, "{{wikicode.lieu.passage}}"),
             "intro": _is_checked(_get(r, "{{selection.lieu.intro}}")),

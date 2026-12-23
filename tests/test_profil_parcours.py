@@ -101,8 +101,10 @@ class ProfilParcoursTest(unittest.TestCase):
         self.assertIn("VILLE ÉTAPE", texte_vertical)
         self.assertNotIn("VILLE DÉPART", texte_vertical)
         self.assertNotIn("VILLE ARRIVÉE", texte_vertical)
-        self.assertEqual(textes_par_contenu["VILLE DÉPART"][0].attrib["font-weight"], "900")
-        self.assertEqual(textes_par_contenu["VILLE ARRIVÉE"][0].attrib["font-weight"], "900")
+        for nom in ("VILLE DÉPART", "VILLE ARRIVÉE"):
+            texte = textes_par_contenu[nom][0]
+            self.assertEqual(texte.attrib["font-weight"], str(rendu.POIDS_EXTREMITE))
+            self.assertEqual(texte.attrib["stroke-width"], str(rendu.CONTOUR_EXTREMITE))
         self.assertEqual(textes_par_contenu["VILLE ÉTAPE"][0].attrib["font-weight"], "400")
         self.assertEqual(textes_par_contenu["VILLE ÉTAPE"][0].attrib["font-size"], "17")
         self.assertTrue(all(
@@ -120,6 +122,7 @@ class ProfilParcoursTest(unittest.TestCase):
         self.assertNotIn("<circle", svg)
 
     def test_les_crochets_sont_epais_et_tangents_au_profil(self):
+        self.assertEqual(rendu.EPAISSEUR_CROCHET, 4)
         profil = construire_profil(self._points(), [], [], self._fiche())
         root = ET.fromstring(generer_svg(profil))
         bandeau = next(
@@ -146,7 +149,10 @@ class ProfilParcoursTest(unittest.TestCase):
         lisse = rendu._lisser_altitudes_rendu(altitudes)
         self.assertEqual(altitudes, original)
         self.assertLess(max(lisse), max(original))
-        self.assertAlmostEqual(lisse[9], (100 + 180 + 100) / 3)
+        demi_fenetre = rendu.LISSAGE_RENDU_POINTS // 2
+        fenetre = original[9 - demi_fenetre:9 + demi_fenetre + 1]
+        self.assertAlmostEqual(lisse[9], sum(fenetre) / len(fenetre))
+        self.assertGreaterEqual(rendu.LISSAGE_RENDU_POINTS, 5)
         points = [
             moteur.Point(45, 6 + i * 0.0001, altitude)
             for i, altitude in enumerate(altitudes)
@@ -171,6 +177,8 @@ class ProfilParcoursTest(unittest.TestCase):
         self.assertIn(f"L{x:.1f} {y:.1f}", silhouette.attrib["d"])
 
     def test_les_localites_suivent_le_profil_avec_un_ecart_fixe(self):
+        self.assertEqual(rendu.ECART_LABEL_PROFIL, 50)
+        self.assertEqual(rendu.TAILLE_ALTITUDE_ETIQUETTE, 16)
         points = [
             moteur.Point(45, 6 + i * 0.001, 500 + i * 10)
             for i in range(101)
@@ -226,9 +234,17 @@ class ProfilParcoursTest(unittest.TestCase):
             self.assertEqual(contenu, contenu.upper())
             self.assertEqual(texte_nom.attrib["font-size"], "17")
             self.assertEqual(texte_nom.attrib["font-weight"], "400")
+            texte_altitude = next(
+                texte for texte in groupe.iter()
+                if texte.tag.endswith("text") and "".join(texte.itertext()).endswith(" m")
+            )
+            self.assertEqual(texte_altitude.attrib["font-size"], "16")
         self.assertNotEqual(y_courbes[0], y_courbes[1])
 
     def test_les_extremites_sont_plus_grandes_gras_et_compactes(self):
+        self.assertEqual(rendu.MARGE_EXTREMITE, 30)
+        self.assertEqual(rendu.POIDS_EXTREMITE, 900)
+        self.assertGreater(rendu.CONTOUR_EXTREMITE, 0.6)
         points = [
             moteur.Point(45, 6 + i * 0.01, 222 + (1335 - 222) * i / 100)
             for i in range(101)
@@ -241,9 +257,9 @@ class ProfilParcoursTest(unittest.TestCase):
         root = ET.fromstring(generer_svg(profil))
         textes = [element for element in root.iter() if element.tag.endswith("text")]
         images = [element for element in root.iter() if element.tag.endswith("image")]
-        for marqueur, nom, image in (
-            (profil["marqueurs"][0], "GRENOBLE", images[0]),
-            (profil["marqueurs"][-1], "BRIANÇON", images[1]),
+        for marqueur, nom, image, depart in (
+            (profil["marqueurs"][0], "GRENOBLE", images[0], True),
+            (profil["marqueurs"][-1], "BRIANÇON", images[1], False),
         ):
             altitude = f"{round(marqueur['altitude'])} m"
             texte_nom = next(
@@ -253,8 +269,14 @@ class ProfilParcoursTest(unittest.TestCase):
                 texte for texte in textes if "".join(texte.itertext()) == altitude
             )
             self.assertEqual(texte_nom.attrib["font-size"], "40")
-            self.assertEqual(texte_nom.attrib["font-weight"], "900")
+            self.assertEqual(texte_nom.attrib["font-weight"], str(rendu.POIDS_EXTREMITE))
+            self.assertEqual(texte_nom.attrib["stroke-width"], str(rendu.CONTOUR_EXTREMITE))
             self.assertEqual(texte_altitude.attrib["font-size"], "22")
+            x_attendu = 100 + rendu.MARGE_EXTREMITE if depart else 1300 - rendu.MARGE_EXTREMITE
+            x_image_attendu = x_attendu if depart else x_attendu - rendu.LARGEUR_PICTO
+            self.assertEqual(float(texte_nom.attrib["x"]), x_attendu)
+            self.assertEqual(float(texte_altitude.attrib["x"]), x_attendu)
+            self.assertEqual(float(image.attrib["x"]), x_image_attendu)
             self.assertEqual(
                 float(texte_altitude.attrib["y"]) - float(texte_nom.attrib["y"]), 22,
             )
@@ -439,9 +461,36 @@ class ProfilParcoursTest(unittest.TestCase):
             and "rotate(-90)" in element.attrib.get("transform", "")
             and "COL DU TEST" in "".join(element.itertext())
         )
-        label_y = float(groupe.attrib["transform"].split()[1].rstrip(")"))
-        self.assertLess(float(image.attrib["y"]) + 23.5, label_y - 20)
+        transformation = groupe.attrib["transform"].split()
+        label_x = float(transformation[0].replace("translate(", ""))
+        label_y = float(transformation[1].rstrip(")"))
+        centre_image = float(image.attrib["x"]) + rendu.LARGEUR_PICTO / 2
+        centre_texte = label_x - rendu.TAILLE_NOM_ETIQUETTE * rendu.RATIO_CENTRE_TEXTE_VERTICAL
+        self.assertAlmostEqual(centre_image, centre_texte, delta=0.11)
+        texte_nom = next(
+            texte for texte in groupe.iter()
+            if texte.tag.endswith("text") and "".join(texte.itertext()) == "COL DU TEST"
+        )
+        nom = "".join(texte_nom.itertext())
+        longueur_nom = len(nom) * rendu.TAILLE_NOM_ETIQUETTE * rendu.RATIO_LARGEUR_TEXTE
+        haut_texte = label_y - (float(texte_nom.attrib["x"]) + longueur_nom + 4)
+        bas_picto = float(image.attrib["y"]) + rendu.HAUTEUR_PICTO
+        self.assertEqual(rendu.ECART_PICTO_LABEL, 2)
+        self.assertAlmostEqual(
+            bas_picto, haut_texte - rendu.ECART_PICTO_LABEL, delta=0.11,
+        )
+        self.assertLess(bas_picto, label_y - 20)
         self.assertGreaterEqual(float(image.attrib["y"]), 0)
+        connecteurs = [
+            element for element in root.iter()
+            if element.attrib.get("class") in {
+                "decroche-etiquette", "liaison-etiquette", "liaison-point",
+            }
+        ]
+        self.assertEqual(len(connecteurs), 2)
+        self.assertTrue(all(
+            connecteur.attrib["stroke"] == "#777777" for connecteur in connecteurs
+        ))
 
     def test_un_col_coche_dans_la_bdd_est_associe_au_sommet_gpx(self):
         points = self._points()
@@ -604,9 +653,23 @@ class ProfilParcoursTest(unittest.TestCase):
         self.assertEqual(methode, "aucun_lieu_carte_coche")
         self.assertEqual(aucun, [])
 
-    def test_le_nom_de_commune_est_privilegie_pour_un_lieu_principal(self):
+    def test_le_nom_complet_est_privilegie_pour_un_lieu_principal(self):
         self.assertEqual(
-            profil_module._nom_lieu({"ville": "Éleu-dit-Leauwette", "lieu_passage": "Éleu"}),
+            profil_module._nom_lieu({
+                "ville": "Livet-et-Gavet",
+                "lieu_passage": "Gavet",
+                "nom_complet": "Gavet (Livet-et-Gavet)",
+            }),
+            "Gavet (Livet-et-Gavet)",
+        )
+
+    def test_un_nom_complet_vide_replie_sur_la_commune_pas_sur_le_lieu_de_passage(self):
+        self.assertEqual(
+            profil_module._nom_lieu({
+                "ville": "Éleu-dit-Leauwette",
+                "lieu_passage": "Éleu",
+                "nom_complet": "",
+            }),
             "Éleu-dit-Leauwette",
         )
 

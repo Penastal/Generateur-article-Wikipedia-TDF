@@ -21,12 +21,18 @@ HAUTEUR_BANDEAU_KM = 42
 TAILLE_KM = 14
 LARGEUR_PICTO = 36
 HAUTEUR_PICTO = 23.5
-ECART_PICTO_LABEL = 8
-EPAISSEUR_CROCHET = 6
-LISSAGE_RENDU_POINTS = 3
-ECART_LABEL_PROFIL = 26
+ECART_PICTO_LABEL = 2
+EPAISSEUR_CROCHET = 4
+LISSAGE_RENDU_POINTS = 5
+ECART_LABEL_PROFIL = 50
 TAILLE_NOM_ETIQUETTE = 17
+TAILLE_ALTITUDE_ETIQUETTE = 16
 TAILLE_ALTITUDE_EXTREMITE = 22
+MARGE_EXTREMITE = 30
+POIDS_EXTREMITE = 900
+CONTOUR_EXTREMITE = 1.2
+RATIO_CENTRE_TEXTE_VERTICAL = 0.35
+RATIO_LARGEUR_TEXTE = 0.62
 DOSSIER_ICONES = Path(__file__).resolve().parent / "icones"
 
 
@@ -78,10 +84,15 @@ def _coordonnees(value: float) -> str:
 
 
 def _texte(x: float, y: float, valeur: str, taille: int = 14,
-           fill: str = "#222222", poids: int = 400, ancrage: str = "start") -> str:
+           fill: str = "#222222", poids: int = 400, ancrage: str = "start",
+           contour: float = 0) -> str:
+    contour_svg = (
+        f' stroke="{fill}" stroke-width="{_coordonnees(contour)}" stroke-linejoin="round"'
+        if contour else ""
+    )
     return (f'<text x="{_coordonnees(x)}" y="{_coordonnees(y)}" '
             f'font-size="{taille}" fill="{fill}" font-weight="{poids}" '
-            f'text-anchor="{ancrage}">{html.escape(str(valeur))}</text>')
+            f'text-anchor="{ancrage}"{contour_svg}>{html.escape(str(valeur))}</text>')
 
 
 def _lignes_nom(nom: str, largeur: int = 20, maximum: int = 3) -> list[str]:
@@ -127,8 +138,8 @@ def _etiquettes(marqueurs: list[dict], x_km, y_profile, gauche: float, droite: f
         nom = _nom_vertical(marqueur["nom"])
         altitude = f"{round(marqueur['altitude'])} m"
         detail = str(marqueur.get("detail") or "")
-        offset_nom = len(altitude) * 7.4 + 10
-        longueur = offset_nom + len(nom) * 9.2 + 4
+        offset_nom = len(altitude) * TAILLE_ALTITUDE_ETIQUETTE * RATIO_LARGEUR_TEXTE + 10
+        longueur = offset_nom + len(nom) * TAILLE_NOM_ETIQUETTE * RATIO_LARGEUR_TEXTE + 4
         x = x_km(marqueur["km"])
         y_courbe = y_profile(marqueur["km"])
         est_col = marqueur["type"] == "col"
@@ -262,12 +273,15 @@ def generer_svg_tour(profil: dict) -> str:
         if marqueur["type"] not in ("depart", "arrivee"):
             continue
         depart = marqueur["type"] == "depart"
-        x = gauche if depart else droite
+        x = gauche + MARGE_EXTREMITE if depart else droite - MARGE_EXTREMITE
         ancrage = "start" if depart else "end"
         lignes = _lignes_nom(marqueur["nom"], 20, 2)
         y = 42
         for ligne_nom in lignes:
-            svg.append(_texte(x, y, ligne_nom, 40, poids=900, ancrage=ancrage))
+            svg.append(_texte(
+                x, y, ligne_nom, 40, poids=POIDS_EXTREMITE,
+                ancrage=ancrage, contour=CONTOUR_EXTREMITE,
+            ))
             y += 42
         y -= 20
         svg.append(_texte(x, y, f"{round(marqueur['altitude'])} m", TAILLE_ALTITUDE_EXTREMITE,
@@ -283,7 +297,7 @@ def generer_svg_tour(profil: dict) -> str:
         label_x = etiquette["label_x"]
         label_y = etiquette["label_y"]
         y_courbe = y_profile(marqueur["km"])
-        couleur = "#D71920" if marqueur["type"] == "col" else "#777777"
+        couleur = "#777777"
         if abs(label_x - x) > 2:
             y_coude = min(label_y + 12, y_courbe - 4)
             decroche = (f"M{_coordonnees(label_x)} {_coordonnees(label_y + 4)} "
@@ -304,11 +318,11 @@ def generer_svg_tour(profil: dict) -> str:
         if marqueur["type"] == "col":
             svg.append(_image_col(
                 str(marqueur.get("categorie_col") or ""),
-                label_x - LARGEUR_PICTO / 2,
+                label_x - TAILLE_NOM_ETIQUETTE * RATIO_CENTRE_TEXTE_VERTICAL - LARGEUR_PICTO / 2,
                 etiquette["haut_texte"] - HAUTEUR_PICTO - ECART_PICTO_LABEL,
             ))
         svg.append(f'<g transform="translate({_coordonnees(label_x)} {_coordonnees(label_y)}) rotate(-90)">')
-        svg.append(_texte(0, 0, etiquette["altitude"], 12, poids=400))
+        svg.append(_texte(0, 0, etiquette["altitude"], TAILLE_ALTITUDE_ETIQUETTE, poids=400))
         svg.append(_texte(
             etiquette["offset_nom"], 0, etiquette["nom"], TAILLE_NOM_ETIQUETTE, poids=400,
         ))

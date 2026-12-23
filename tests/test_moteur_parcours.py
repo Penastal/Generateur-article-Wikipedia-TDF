@@ -738,6 +738,7 @@ class MoteurCommunTest(unittest.TestCase):
             "{{id.étape}}": ["0602", "0602", "0602"],
             "{{kilometrage}}": ["20", "20", "80"],
             "{{nom.commune}}": ["Boucle", "Boucle", "Boucle"],
+            "{{nom.complet.lieu}}": ["Nom complet", "Nom complet", "Nom complet"],
             "{{departement.commune}}": ["Boucle", "Boucle", "Boucle"],
             "{{article.wikipédia.lieu.traversee}}": ["Boucle", "Boucle", "Boucle"],
             "{{selection.lieu.intro}}": ["", "", ""],
@@ -750,6 +751,7 @@ class MoteurCommunTest(unittest.TestCase):
         self.assertEqual([lieu["km"] for lieu in lieux], [20, 80])
         self.assertEqual(lieux[0]["code_insee"], "12345")
         self.assertEqual(lieux[0]["departement"], "Boucle")
+        self.assertEqual(lieux[0]["nom_complet"], "Nom complet")
         self.assertTrue(lieux[0]["carte"])
         self.assertFalse(lieux[1]["carte"])
         self.assertTrue(lieux[0]["col_montagne"])

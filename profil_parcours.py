@@ -24,17 +24,16 @@ from moteur_parcours import (
 from profil_rendu_tour import generer_svg_tour
 
 
-def _contient_nom_col(texte: str) -> bool:
-    return bool(re.match(r"^(col|cote|mont|montagne|pic|sommet)\b", _norm_txt(texte)))
-
-
 def _nom_lieu(lieu: dict) -> str:
-    champs = [str(lieu.get("lieu_passage") or "").strip(), str(lieu.get("ville") or "").strip()]
-    for champ in champs:
-        if champ and _contient_nom_col(champ):
-            return champ
     return next(
-        (champ for champ in (champs[1], champs[0]) if champ),
+        (
+            champ
+            for champ in (
+                str(lieu.get("nom_complet") or "").strip(),
+                str(lieu.get("ville") or "").strip(),
+            )
+            if champ
+        ),
         "Lieu sans nom",
     )
 
