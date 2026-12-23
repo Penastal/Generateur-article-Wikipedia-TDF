@@ -179,6 +179,7 @@ class ProfilParcoursTest(unittest.TestCase):
     def test_les_localites_suivent_le_profil_avec_un_ecart_fixe(self):
         self.assertEqual(rendu.ECART_LABEL_PROFIL, 50)
         self.assertEqual(rendu.TAILLE_ALTITUDE_ETIQUETTE, 16)
+        self.assertEqual(rendu.ECART_ALTITUDE_NOM, 6)
         points = [
             moteur.Point(45, 6 + i * 0.001, 500 + i * 10)
             for i in range(101)
@@ -239,10 +240,16 @@ class ProfilParcoursTest(unittest.TestCase):
                 if texte.tag.endswith("text") and "".join(texte.itertext()).endswith(" m")
             )
             self.assertEqual(texte_altitude.attrib["font-size"], "16")
+            altitude = "".join(texte_altitude.itertext())
+            offset_attendu = (
+                len(altitude) * rendu.TAILLE_ALTITUDE_ETIQUETTE * rendu.RATIO_LARGEUR_TEXTE
+                + rendu.ECART_ALTITUDE_NOM
+            )
+            self.assertAlmostEqual(float(texte_nom.attrib["x"]), offset_attendu, delta=0.051)
         self.assertNotEqual(y_courbes[0], y_courbes[1])
 
     def test_les_extremites_sont_plus_grandes_gras_et_compactes(self):
-        self.assertEqual(rendu.MARGE_EXTREMITE, 30)
+        self.assertEqual(rendu.MARGE_EXTREMITE, 10)
         self.assertEqual(rendu.POIDS_EXTREMITE, 900)
         self.assertGreater(rendu.CONTOUR_EXTREMITE, 0.6)
         points = [
@@ -357,9 +364,16 @@ class ProfilParcoursTest(unittest.TestCase):
             texte for texte in textes
             if "".join(texte.itertext()) == f"{moteur.fr(profil['trace'].longueur)} km"
         )
+        bas = float(bandeau.attrib["y"])
+        zero = next(
+            texte for texte in textes
+            if "".join(texte.itertext()) == "0" and float(texte.attrib["y"]) == bas + 105
+        )
         self.assertEqual(bandeau.attrib["height"], "42")
         self.assertEqual(kilometrage.attrib["font-size"], "14")
-        self.assertEqual(distance.attrib["font-size"], "20")
+        self.assertEqual(rendu.TAILLE_BORNES_DISTANCE, 26)
+        self.assertEqual(distance.attrib["font-size"], "26")
+        self.assertEqual(zero.attrib["font-size"], "26")
 
     def test_les_graduations_orange_sont_limitees_au_relief(self):
         profil = construire_profil(self._points(), [], [], self._fiche())
@@ -473,11 +487,11 @@ class ProfilParcoursTest(unittest.TestCase):
         )
         nom = "".join(texte_nom.itertext())
         longueur_nom = len(nom) * rendu.TAILLE_NOM_ETIQUETTE * rendu.RATIO_LARGEUR_TEXTE
-        haut_texte = label_y - (float(texte_nom.attrib["x"]) + longueur_nom + 4)
+        fin_nom = label_y - (float(texte_nom.attrib["x"]) + longueur_nom)
         bas_picto = float(image.attrib["y"]) + rendu.HAUTEUR_PICTO
-        self.assertEqual(rendu.ECART_PICTO_LABEL, 2)
+        self.assertEqual(rendu.ECART_PICTO_LABEL, 0)
         self.assertAlmostEqual(
-            bas_picto, haut_texte - rendu.ECART_PICTO_LABEL, delta=0.11,
+            bas_picto, fin_nom - rendu.ECART_PICTO_LABEL, delta=0.11,
         )
         self.assertLess(bas_picto, label_y - 20)
         self.assertGreaterEqual(float(image.attrib["y"]), 0)

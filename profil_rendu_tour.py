@@ -21,14 +21,16 @@ HAUTEUR_BANDEAU_KM = 42
 TAILLE_KM = 14
 LARGEUR_PICTO = 36
 HAUTEUR_PICTO = 23.5
-ECART_PICTO_LABEL = 2
+ECART_PICTO_LABEL = 0
+ECART_ALTITUDE_NOM = 6
 EPAISSEUR_CROCHET = 4
 LISSAGE_RENDU_POINTS = 5
 ECART_LABEL_PROFIL = 50
 TAILLE_NOM_ETIQUETTE = 17
 TAILLE_ALTITUDE_ETIQUETTE = 16
 TAILLE_ALTITUDE_EXTREMITE = 22
-MARGE_EXTREMITE = 30
+TAILLE_BORNES_DISTANCE = 26
+MARGE_EXTREMITE = 10
 POIDS_EXTREMITE = 900
 CONTOUR_EXTREMITE = 1.2
 RATIO_CENTRE_TEXTE_VERTICAL = 0.35
@@ -138,8 +140,12 @@ def _etiquettes(marqueurs: list[dict], x_km, y_profile, gauche: float, droite: f
         nom = _nom_vertical(marqueur["nom"])
         altitude = f"{round(marqueur['altitude'])} m"
         detail = str(marqueur.get("detail") or "")
-        offset_nom = len(altitude) * TAILLE_ALTITUDE_ETIQUETTE * RATIO_LARGEUR_TEXTE + 10
-        longueur = offset_nom + len(nom) * TAILLE_NOM_ETIQUETTE * RATIO_LARGEUR_TEXTE + 4
+        offset_nom = (
+            len(altitude) * TAILLE_ALTITUDE_ETIQUETTE * RATIO_LARGEUR_TEXTE
+            + ECART_ALTITUDE_NOM
+        )
+        longueur_nom = len(nom) * TAILLE_NOM_ETIQUETTE * RATIO_LARGEUR_TEXTE
+        longueur = offset_nom + longueur_nom + 4
         x = x_km(marqueur["km"])
         y_courbe = y_profile(marqueur["km"])
         est_col = marqueur["type"] == "col"
@@ -163,6 +169,7 @@ def _etiquettes(marqueurs: list[dict], x_km, y_profile, gauche: float, droite: f
                 "offset_nom": offset_nom,
                 "gauche": label_x - (22 if est_col else 21),
                 "droite": label_x + (22 if detail or est_col else 7),
+                "fin_nom": label_y - offset_nom - longueur_nom,
                 "haut_texte": label_y - longueur,
                 "haut": label_y - longueur - (
                     HAUTEUR_PICTO + ECART_PICTO_LABEL if est_col else 0
@@ -319,7 +326,7 @@ def generer_svg_tour(profil: dict) -> str:
             svg.append(_image_col(
                 str(marqueur.get("categorie_col") or ""),
                 label_x - TAILLE_NOM_ETIQUETTE * RATIO_CENTRE_TEXTE_VERTICAL - LARGEUR_PICTO / 2,
-                etiquette["haut_texte"] - HAUTEUR_PICTO - ECART_PICTO_LABEL,
+                etiquette["fin_nom"] - HAUTEUR_PICTO - ECART_PICTO_LABEL,
             ))
         svg.append(f'<g transform="translate({_coordonnees(label_x)} {_coordonnees(label_y)}) rotate(-90)">')
         svg.append(_texte(0, 0, etiquette["altitude"], TAILLE_ALTITUDE_ETIQUETTE, poids=400))
@@ -343,7 +350,10 @@ def generer_svg_tour(profil: dict) -> str:
         derniers_x[rangee] = x
         svg.append(_texte(x, bas + 16 + rangee * 18, fr(marqueur["km"]), TAILLE_KM,
                           fill=JAUNE_TDF, poids=700, ancrage="middle"))
-    svg.append(_texte(gauche, bas + 105, "0", 18, poids=700))
-    svg.append(_texte(droite, bas + 105, f"{fr(distance)} km", 20, poids=700, ancrage="end"))
+    svg.append(_texte(gauche, bas + 105, "0", TAILLE_BORNES_DISTANCE, poids=700))
+    svg.append(_texte(
+        droite, bas + 105, f"{fr(distance)} km", TAILLE_BORNES_DISTANCE,
+        poids=700, ancrage="end",
+    ))
     svg.extend(['</g>', '</svg>'])
     return "\n".join(svg)
