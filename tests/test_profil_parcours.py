@@ -288,8 +288,10 @@ class ProfilParcoursTest(unittest.TestCase):
             self.assertEqual(float(texte_nom.attrib["x"]), x_attendu)
             self.assertEqual(float(texte_altitude.attrib["x"]), x_attendu)
             self.assertEqual(float(image.attrib["x"]), x_image_attendu)
+            self.assertEqual(rendu.ECART_ALTITUDE_EXTREMITE, 34)
             self.assertEqual(
-                float(texte_altitude.attrib["y"]) - float(texte_nom.attrib["y"]), 22,
+                float(texte_altitude.attrib["y"]) - float(texte_nom.attrib["y"]),
+                rendu.ECART_ALTITUDE_EXTREMITE,
             )
             self.assertEqual(
                 float(image.attrib["y"]) - float(texte_altitude.attrib["y"]), 8,
@@ -463,6 +465,12 @@ class ProfilParcoursTest(unittest.TestCase):
             ["ISÈRE", "SAVOIE", "HAUTES-ALPES"],
         )
         self.assertTrue(all(float(texte.attrib["y"]) > bas + 42 for texte in textes))
+        self.assertTrue(all(
+            float(texte.attrib["font-size"]) == rendu.TAILLE_TERRITOIRE
+            for texte in textes
+        ))
+        self.assertEqual(rendu.ECHELLE_TERRITOIRE, 1.3)
+        self.assertEqual(rendu.TAILLE_TERRITOIRE, 18.2)
         frontieres = [
             element for element in groupe.iter()
             if element.attrib.get("class") == "frontiere-territoire"
@@ -485,8 +493,42 @@ class ProfilParcoursTest(unittest.TestCase):
             texte for texte in root.iter()
             if texte.tag.endswith("text") and "".join(texte.itertext()) == "0"
         )
-        self.assertEqual(float(zero.attrib["y"]), bas + 105)
-        self.assertEqual(float(root.attrib["height"]), bas + 130)
+        self.assertEqual(float(zero.attrib["y"]), bas + 110)
+        self.assertEqual(float(root.attrib["height"]), bas + 135)
+
+    def test_un_territoire_long_reste_dans_sa_zone_avec_la_police_agrandie(self):
+        fiche = self._fiche()
+        fiche["territoires"] = [
+            {"nom": "Isère", "km_gpx_frontiere": "20"},
+            {"nom": "Savoie", "km_gpx_frontiere": "70"},
+            {"nom": "Pyrénées-Orientales", "km_gpx_frontiere": ""},
+        ]
+        profil = construire_profil(self._points(), [], [], fiche)
+        root = ET.fromstring(generer_svg(profil))
+        bandeau = next(
+            element for element in root.iter()
+            if element.tag.endswith("rect") and element.attrib.get("fill") == "#111111"
+        )
+        bas = float(bandeau.attrib["y"])
+        groupe = next(
+            element for element in root.iter()
+            if element.attrib.get("id") == "territoires-traverses"
+        )
+        textes = [
+            element for element in groupe.iter()
+            if element.tag.endswith("text")
+            and "".join(element.itertext()) in ("PYRÉNÉES-", "ORIENTALES")
+        ]
+        self.assertEqual(len(textes), 2)
+        self.assertEqual(
+            float(textes[1].attrib["y"]) - float(textes[0].attrib["y"]), 19,
+        )
+        self.assertLessEqual(
+            float(textes[-1].attrib["y"]), bas + 42 + rendu.HAUTEUR_TERRITOIRES,
+        )
+        self.assertTrue(all(
+            float(texte.attrib["font-size"]) == 18.2 for texte in textes
+        ))
 
     def test_les_frontieres_invalides_omettent_le_bandeau_des_territoires(self):
         cas = (

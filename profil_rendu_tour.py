@@ -18,12 +18,13 @@ PIXELS_PAR_100M = 12
 GRADUATION_ALTITUDE_M = 100
 POLICE = "Univers Condensed, Roboto Condensed, Arial Narrow, Arial, Helvetica, sans-serif"
 HAUTEUR_BANDEAU_KM = 42
-HAUTEUR_TERRITOIRES = 32
+HAUTEUR_TERRITOIRES = 40
 EPAISSEUR_FRONTIERE_TERRITOIRE = 2
 EPAISSEUR_LIAISON = 1.5
 MARGE_COLLISION_HORIZONTALE = 2
 TAILLE_KM = 14
-TAILLE_TERRITOIRE = 14
+ECHELLE_TERRITOIRE = 1.3
+TAILLE_TERRITOIRE = 14 * ECHELLE_TERRITOIRE
 ECHELLE_PICTO = 1.15
 LARGEUR_PICTO = 36 * ECHELLE_PICTO
 HAUTEUR_PICTO = 23.5 * ECHELLE_PICTO
@@ -35,6 +36,7 @@ ECART_LABEL_PROFIL = 50
 TAILLE_NOM_ETIQUETTE = 17
 TAILLE_ALTITUDE_ETIQUETTE = 16
 TAILLE_ALTITUDE_EXTREMITE = 22
+ECART_ALTITUDE_EXTREMITE = 34
 TAILLE_BORNES_DISTANCE = 26
 MARGE_EXTREMITE = 10
 POIDS_EXTREMITE = 900
@@ -127,7 +129,7 @@ def _largeur_texte(valeur: str, taille: float) -> float:
     return sum(LARGEURS_CARACTERES.get(c, 0.55) for c in str(valeur)) * taille
 
 
-def _texte(x: float, y: float, valeur: str, taille: int = 14,
+def _texte(x: float, y: float, valeur: str, taille: float = 14,
            fill: str = "#222222", poids: int = 400, ancrage: str = "start",
            contour: float = 0) -> str:
     contour_svg = (
@@ -178,13 +180,13 @@ def _svg_territoires(segments: list[dict], x_km, bas: float) -> list[str]:
                 f'stroke="#777777" stroke-width="{EPAISSEUR_FRONTIERE_TERRITOIRE}"/>'
             )
         lignes = _lignes_territoire(segment["nom"], fin - debut)
-        y = haut + (21 if len(lignes) == 1 else 11)
+        y = haut + (26 if len(lignes) == 1 else 16)
         for ligne in lignes:
             svg.append(_texte(
                 debut + (2 if index == 0 else 5), y, ligne,
                 TAILLE_TERRITOIRE, fill="#777777",
             ))
-            y += 15
+            y += 19
     svg.append('</g>')
     return svg
 
@@ -306,7 +308,7 @@ def generer_svg_tour(profil: dict) -> str:
         if decalage:
             bas += decalage
             etiquettes = list(_etiquettes(marqueurs, x_km, y_profile, gauche, droite))
-    hauteur = math.ceil(bas + 130)
+    hauteur = math.ceil(bas + (135 if territoires else 130))
 
     indices = list(range(0, len(trace.points), max(1, len(trace.points) // 1200)))
     if indices[-1] != len(trace.points) - 1:
@@ -365,14 +367,12 @@ def generer_svg_tour(profil: dict) -> str:
         x = gauche + MARGE_EXTREMITE if depart else droite - MARGE_EXTREMITE
         ancrage = "start" if depart else "end"
         lignes = _lignes_nom(marqueur["nom"], 20, 2)
-        y = 42
-        for ligne_nom in lignes:
+        for index, ligne_nom in enumerate(lignes):
             svg.append(_texte(
-                x, y, ligne_nom, 40, poids=POIDS_EXTREMITE,
+                x, 42 + index * 42, ligne_nom, 40, poids=POIDS_EXTREMITE,
                 ancrage=ancrage, contour=CONTOUR_EXTREMITE,
             ))
-            y += 42
-        y -= 20
+        y = 42 * len(lignes) + ECART_ALTITUDE_EXTREMITE
         svg.append(_texte(x, y, f"{round(marqueur['altitude'])} m", TAILLE_ALTITUDE_EXTREMITE,
                           fill="#444444", ancrage=ancrage))
         if depart:
@@ -434,7 +434,7 @@ def generer_svg_tour(profil: dict) -> str:
                           fill=JAUNE_TDF, poids=700, ancrage="middle"))
     if territoires:
         svg.extend(_svg_territoires(territoires, x_km, bas))
-    y_bornes = bas + 105
+    y_bornes = bas + (110 if territoires else 105)
     svg.append(_texte(gauche, y_bornes, "0", TAILLE_BORNES_DISTANCE, poids=700))
     svg.append(_texte(
         droite, y_bornes, f"{fr(distance)} km", TAILLE_BORNES_DISTANCE,
