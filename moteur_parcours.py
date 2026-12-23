@@ -340,7 +340,7 @@ def get_territoires_for_stage(df: pd.DataFrame, id_etape: str) -> list:
     """
     Retourne la liste des territoires traversés par l'étape, triée par
     {{ordre.territoire}}, sous forme de dicts {nom, type, preposition,
-    wikicode}. Ne garde que les lignes marquées valides
+    wikicode, km_gpx_frontiere}. Ne garde que les lignes marquées valides
     ({{validite.nom.territoire}} coché).
     """
     id_etape = normalize_id(id_etape)
@@ -361,6 +361,7 @@ def get_territoires_for_stage(df: pd.DataFrame, id_etape: str) -> list:
             "type": type_territoire,
             "preposition": _preposition_territoire(nom, type_territoire),
             "wikicode": _clean(r["{{wikicode.territoire}}"]),
+            "km_gpx_frontiere": _get(r, "{{km.gpx.frontière}}"),
         })
     return territoires
 

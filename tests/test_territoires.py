@@ -60,6 +60,29 @@ class TerritoiresTest(unittest.TestCase):
                     moteur._preposition_territoire(nom, type_territoire), attendu,
                 )
 
+    def test_les_frontieres_gpx_sont_conservees_pour_le_profil(self):
+        df = pd.DataFrame([
+            {
+                "{{id.etape}}": "0609",
+                "{{ordre.territoire}}": ordre,
+                "{{nom.territoire}}": nom,
+                "{{validite.nom.territoire}}": "✅",
+                "{{type.territoire}}": "département",
+                "{{wikicode.territoire}}": f"[[{nom}]]",
+                "{{km.gpx.frontière}}": frontiere,
+            }
+            for ordre, nom, frontiere in (
+                (1, "Isère", "62,7"),
+                (2, "Savoie", "145,8"),
+                (3, "Hautes-Alpes", ""),
+            )
+        ])
+        territoires = moteur.get_territoires_for_stage(df, "0609")
+        self.assertEqual(
+            [territoire["km_gpx_frontiere"] for territoire in territoires],
+            ["62,7", "145,8", ""],
+        )
+
     def test_les_phrases_generes_restent_inchangees(self):
         territoires = [
             {

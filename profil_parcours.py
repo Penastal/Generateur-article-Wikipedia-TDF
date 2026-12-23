@@ -13,6 +13,7 @@ from moteur_parcours import (
     Point,
     Trace,
     _norm_txt,
+    _warn,
     associer_lieux_gpx,
     detecter_montees,
     geocoder_lieux,
@@ -95,6 +96,43 @@ def _nom_extremite(fiche: dict, cle: str, defaut: str) -> str:
     return page if len(nom) > 30 and page else nom
 
 
+def _km_frontiere(value) -> float | None:
+    brut = "" if value is None else str(value).strip()
+    if not re.fullmatch(r"\+?(?:\d+(?:[.,]\d*)?|[.,]\d+)", brut):
+        return None
+    return float(brut.replace(",", "."))
+
+
+def _segments_territoires(territoires: list[dict], distance: float) -> tuple[list[dict], list[str]]:
+    if not territoires or distance <= 0:
+        return [], []
+    segments = []
+    debut = 0.0
+    for index, territoire in enumerate(territoires):
+        nom = str(territoire.get("nom") or "").strip()
+        if not nom:
+            return [], [f"Territoire sans nom à la position {index + 1} ; bandeau non affiché."]
+        fin = distance
+        if index + 1 < len(territoires):
+            brut = territoire.get("km_gpx_frontiere")
+            km = _km_frontiere(brut)
+            if km is None:
+                valeur = str(brut).strip() if brut is not None else ""
+                return [], [
+                    f"Frontière GPX absente ou invalide après {nom} "
+                    f"({valeur or 'cellule vide'}) ; bandeau des territoires non affiché."
+                ]
+            if not debut < km < distance:
+                return [], [
+                    f"Frontière GPX invalide après {nom} ({km} km) ; "
+                    "bandeau des territoires non affiché."
+                ]
+            fin = km
+        segments.append({"nom": nom, "km_debut": debut, "km_fin": fin})
+        debut = fin
+    return segments, []
+
+
 def _associer_col(col: Col, lieux_cols: list[dict]) -> dict | None:
     if col.lat_sommet is None or col.lon_sommet is None:
         return None
@@ -113,6 +151,9 @@ def _associer_col(col: Col, lieux_cols: list[dict]) -> dict | None:
 def construire_profil(points: list[Point], waypoints: list[dict], lieux: list[dict],
                       fiche: dict, diagnostic_geocodage: dict | None = None) -> dict:
     trace = Trace(points, waypoints)
+    territoires, avertissements_territoires = _segments_territoires(
+        fiche.get("territoires") or [], trace.longueur,
+    )
     lieux = [dict(lieu) for lieu in lieux]
     distance_reference = fiche.get("longueur_officielle_km") or max(
         [float(lieu["km"]) for lieu in lieux] or [trace.longueur]
@@ -204,8 +245,17 @@ def construire_profil(points: list[Point], waypoints: list[dict], lieux: list[di
         ],
         "geocodage": diagnostic_geocodage,
         "association": association,
+        "territoires": {
+            "segments": territoires,
+            "avertissements": avertissements_territoires,
+        },
     }
-    return {"trace": trace, "marqueurs": marqueurs_uniques, "diagnostic": diagnostic}
+    return {
+        "trace": trace,
+        "marqueurs": marqueurs_uniques,
+        "territoires": territoires,
+        "diagnostic": diagnostic,
+    }
 
 
 def generer_svg(profil: dict) -> str:
@@ -220,6 +270,8 @@ def generer_fichier_profil(chemin_gpx: str | Path, fiche: dict, sortie: str | Pa
     if geocodage and lieux:
         lieux, diagnostic_geocodage = geocoder_lieux(lieux, points=points)
     profil = construire_profil(points, waypoints, lieux, fiche, diagnostic_geocodage)
+    for avertissement in profil["diagnostic"]["territoires"]["avertissements"]:
+        _warn(avertissement)
     sortie = Path(sortie)
     sortie.parent.mkdir(parents=True, exist_ok=True)
     sortie.write_text(generer_svg(profil), encoding="utf-8")

@@ -16,15 +16,17 @@ JAUNE_TDF = "#FFC61E"
 ORANGE_RELIEF = "#D5A800"
 PIXELS_PAR_100M = 12
 GRADUATION_ALTITUDE_M = 100
-POLICE = "Univers Condensed, Arial, Helvetica, sans-serif"
+POLICE = "Univers Condensed, Roboto Condensed, Arial Narrow, Arial, Helvetica, sans-serif"
 HAUTEUR_BANDEAU_KM = 42
+HAUTEUR_TERRITOIRES = 44
 TAILLE_KM = 14
+TAILLE_TERRITOIRE = 14
 LARGEUR_PICTO = 36
 HAUTEUR_PICTO = 23.5
-ECART_PICTO_LABEL = 0
-ECART_ALTITUDE_NOM = 6
+ECART_PICTO_LABEL = 8
+ECART_ALTITUDE_NOM = 2
 EPAISSEUR_CROCHET = 4
-LISSAGE_RENDU_POINTS = 5
+LISSAGE_RENDU_POINTS = 11
 ECART_LABEL_PROFIL = 50
 TAILLE_NOM_ETIQUETTE = 17
 TAILLE_ALTITUDE_ETIQUETTE = 16
@@ -35,6 +37,38 @@ POIDS_EXTREMITE = 900
 CONTOUR_EXTREMITE = 1.2
 RATIO_CENTRE_TEXTE_VERTICAL = 0.35
 RATIO_LARGEUR_TEXTE = 0.62
+LARGEURS_CARACTERES = {
+    caractere: ratio
+    for ratio, caracteres in (
+        (0.17, "'"),
+        (0.19, "’"),
+        (0.20, ","),
+        (0.23, " "),
+        (0.25, "I-ÎÏ"),
+        (0.26, "."),
+        (0.31, "("),
+        (0.32, ")"),
+        (0.37, "/"),
+        (0.48, "FJL"),
+        (0.49, "0123456789"),
+        (0.50, "EÉÈÊ"),
+        (0.52, "STYZ"),
+        (0.53, "R"),
+        (0.55, "BKPX"),
+        (0.56, "UVÙÛÜ"),
+        (0.57, "CDÇ"),
+        (0.58, "AÀÂÄ"),
+        (0.59, "G"),
+        (0.60, "OQÔÖ"),
+        (0.62, "HN"),
+        (0.63, "%"),
+        (0.75, "m"),
+        (0.76, "MW"),
+        (0.81, "Æ"),
+        (0.83, "Œ"),
+    )
+    for caractere in caracteres
+}
 DOSSIER_ICONES = Path(__file__).resolve().parent / "icones"
 
 
@@ -85,6 +119,10 @@ def _coordonnees(value: float) -> str:
     return f"{value:.1f}"
 
 
+def _largeur_texte(valeur: str, taille: float) -> float:
+    return sum(LARGEURS_CARACTERES.get(c, 0.55) for c in str(valeur)) * taille
+
+
 def _texte(x: float, y: float, valeur: str, taille: int = 14,
            fill: str = "#222222", poids: int = 400, ancrage: str = "start",
            contour: float = 0) -> str:
@@ -106,6 +144,45 @@ def _lignes_nom(nom: str, largeur: int = 20, maximum: int = 3) -> list[str]:
         lignes = lignes[:maximum]
         lignes[-1] += "…"
     return lignes
+
+
+def _lignes_territoire(nom: str, largeur: float) -> list[str]:
+    largeur_caracteres = max(1, int(
+        (largeur - 8) / (TAILLE_TERRITOIRE * RATIO_LARGEUR_TEXTE)
+    ))
+    lignes = textwrap.wrap(
+        str(nom).upper(), width=largeur_caracteres,
+        break_long_words=True, break_on_hyphens=True,
+    ) or [""]
+    if len(lignes) > 2:
+        lignes = lignes[:2]
+        lignes[-1] += "…"
+    return lignes
+
+
+def _svg_territoires(segments: list[dict], x_km, bas: float) -> list[str]:
+    haut = bas + HAUTEUR_BANDEAU_KM
+    svg = ['<g id="territoires-traverses">']
+    for index, segment in enumerate(segments):
+        debut = x_km(segment["km_debut"])
+        fin = x_km(segment["km_fin"])
+        if index:
+            svg.append(
+                f'<line class="frontiere-territoire" x1="{_coordonnees(debut)}" '
+                f'y1="{_coordonnees(haut)}" x2="{_coordonnees(debut)}" '
+                f'y2="{_coordonnees(haut + HAUTEUR_TERRITOIRES)}" '
+                'stroke="#777777" stroke-width="1"/>'
+            )
+        lignes = _lignes_territoire(segment["nom"], fin - debut)
+        y = haut + (27 if len(lignes) == 1 else 15)
+        for ligne in lignes:
+            svg.append(_texte(
+                debut + (2 if index == 0 else 5), y, ligne,
+                TAILLE_TERRITOIRE, fill="#777777",
+            ))
+            y += 16
+    svg.append('</g>')
+    return svg
 
 
 def _nom_vertical(nom: str, maximum: int = 36) -> str:
@@ -141,10 +218,10 @@ def _etiquettes(marqueurs: list[dict], x_km, y_profile, gauche: float, droite: f
         altitude = f"{round(marqueur['altitude'])} m"
         detail = str(marqueur.get("detail") or "")
         offset_nom = (
-            len(altitude) * TAILLE_ALTITUDE_ETIQUETTE * RATIO_LARGEUR_TEXTE
+            _largeur_texte(altitude, TAILLE_ALTITUDE_ETIQUETTE)
             + ECART_ALTITUDE_NOM
         )
-        longueur_nom = len(nom) * TAILLE_NOM_ETIQUETTE * RATIO_LARGEUR_TEXTE
+        longueur_nom = _largeur_texte(nom, TAILLE_NOM_ETIQUETTE)
         longueur = offset_nom + longueur_nom + 4
         x = x_km(marqueur["km"])
         y_courbe = y_profile(marqueur["km"])
@@ -198,6 +275,7 @@ def _etiquettes(marqueurs: list[dict], x_km, y_profile, gauche: float, droite: f
 def generer_svg_tour(profil: dict) -> str:
     trace: Trace = profil["trace"]
     marqueurs = profil["marqueurs"]
+    territoires = profil.get("territoires") or []
     altitudes_rendu = _lisser_altitudes_rendu(trace.eles)
     mise_en_page = calculer_mise_en_page(altitudes_rendu)
     largeur = 1400
@@ -224,7 +302,7 @@ def generer_svg_tour(profil: dict) -> str:
         if decalage:
             bas += decalage
             etiquettes = list(_etiquettes(marqueurs, x_km, y_profile, gauche, droite))
-    hauteur = math.ceil(bas + 130)
+    hauteur = math.ceil(bas + (150 if territoires else 130))
 
     indices = list(range(0, len(trace.points), max(1, len(trace.points) // 1200)))
     if indices[-1] != len(trace.points) - 1:
@@ -350,9 +428,12 @@ def generer_svg_tour(profil: dict) -> str:
         derniers_x[rangee] = x
         svg.append(_texte(x, bas + 16 + rangee * 18, fr(marqueur["km"]), TAILLE_KM,
                           fill=JAUNE_TDF, poids=700, ancrage="middle"))
-    svg.append(_texte(gauche, bas + 105, "0", TAILLE_BORNES_DISTANCE, poids=700))
+    if territoires:
+        svg.extend(_svg_territoires(territoires, x_km, bas))
+    y_bornes = bas + (125 if territoires else 105)
+    svg.append(_texte(gauche, y_bornes, "0", TAILLE_BORNES_DISTANCE, poids=700))
     svg.append(_texte(
-        droite, bas + 105, f"{fr(distance)} km", TAILLE_BORNES_DISTANCE,
+        droite, y_bornes, f"{fr(distance)} km", TAILLE_BORNES_DISTANCE,
         poids=700, ancrage="end",
     ))
     svg.extend(['</g>', '</svg>'])

@@ -91,7 +91,8 @@ class ProfilParcoursTest(unittest.TestCase):
             if element.attrib.get("id") in {"crochet-gauche", "crochet-droit"}
         ]
         self.assertIn("#FFC61E", svg)
-        self.assertIn('font-family="Univers Condensed, Arial, Helvetica, sans-serif"', svg)
+        self.assertIn(f'font-family="{rendu.POLICE}"', svg)
+        self.assertTrue(rendu.POLICE.startswith("Univers Condensed, Roboto Condensed, Arial Narrow"))
         self.assertNotIn('font-family="Helvetica, Arial, sans-serif"', svg)
         self.assertNotIn("Eurostyle", svg)
         self.assertIn("VILLE DÉPART", svg)
@@ -152,7 +153,8 @@ class ProfilParcoursTest(unittest.TestCase):
         demi_fenetre = rendu.LISSAGE_RENDU_POINTS // 2
         fenetre = original[9 - demi_fenetre:9 + demi_fenetre + 1]
         self.assertAlmostEqual(lisse[9], sum(fenetre) / len(fenetre))
-        self.assertGreaterEqual(rendu.LISSAGE_RENDU_POINTS, 5)
+        self.assertGreaterEqual(rendu.LISSAGE_RENDU_POINTS, 11)
+        self.assertLess(max(lisse), 110)
         points = [
             moteur.Point(45, 6 + i * 0.0001, altitude)
             for i, altitude in enumerate(altitudes)
@@ -179,7 +181,8 @@ class ProfilParcoursTest(unittest.TestCase):
     def test_les_localites_suivent_le_profil_avec_un_ecart_fixe(self):
         self.assertEqual(rendu.ECART_LABEL_PROFIL, 50)
         self.assertEqual(rendu.TAILLE_ALTITUDE_ETIQUETTE, 16)
-        self.assertEqual(rendu.ECART_ALTITUDE_NOM, 6)
+        self.assertEqual(rendu.ECART_ALTITUDE_NOM, 2)
+        self.assertEqual(rendu.RATIO_LARGEUR_TEXTE, 0.62)
         points = [
             moteur.Point(45, 6 + i * 0.001, 500 + i * 10)
             for i in range(101)
@@ -242,7 +245,7 @@ class ProfilParcoursTest(unittest.TestCase):
             self.assertEqual(texte_altitude.attrib["font-size"], "16")
             altitude = "".join(texte_altitude.itertext())
             offset_attendu = (
-                len(altitude) * rendu.TAILLE_ALTITUDE_ETIQUETTE * rendu.RATIO_LARGEUR_TEXTE
+                rendu._largeur_texte(altitude, rendu.TAILLE_ALTITUDE_ETIQUETTE)
                 + rendu.ECART_ALTITUDE_NOM
             )
             self.assertAlmostEqual(float(texte_nom.attrib["x"]), offset_attendu, delta=0.051)
@@ -375,6 +378,95 @@ class ProfilParcoursTest(unittest.TestCase):
         self.assertEqual(distance.attrib["font-size"], "26")
         self.assertEqual(zero.attrib["font-size"], "26")
 
+    def test_les_territoires_sont_segmentes_par_leurs_frontieres_gpx(self):
+        fiche = self._fiche()
+        fiche["territoires"] = [
+            {"nom": "Isère", "km_gpx_frontiere": "20"},
+            {"nom": "Savoie", "km_gpx_frontiere": "50"},
+            {"nom": "Hautes-Alpes", "km_gpx_frontiere": ""},
+        ]
+        profil = construire_profil(self._points(), [], [], fiche)
+        distance = profil["trace"].longueur
+        self.assertEqual(profil["territoires"], [
+            {"nom": "Isère", "km_debut": 0.0, "km_fin": 20.0},
+            {"nom": "Savoie", "km_debut": 20.0, "km_fin": 50.0},
+            {"nom": "Hautes-Alpes", "km_debut": 50.0, "km_fin": distance},
+        ])
+        self.assertEqual(profil["diagnostic"]["territoires"]["avertissements"], [])
+
+        fiche["territoires"] = [{"nom": "Isère", "km_gpx_frontiere": ""}]
+        unique = construire_profil(self._points(), [], [], fiche)
+        self.assertEqual(unique["territoires"], [{
+            "nom": "Isère", "km_debut": 0.0, "km_fin": unique["trace"].longueur,
+        }])
+
+    def test_le_svg_place_les_territoires_sous_le_bandeau(self):
+        fiche = self._fiche()
+        fiche["territoires"] = [
+            {"nom": "Isère", "km_gpx_frontiere": "20"},
+            {"nom": "Savoie", "km_gpx_frontiere": "50"},
+            {"nom": "Hautes-Alpes", "km_gpx_frontiere": ""},
+        ]
+        profil = construire_profil(self._points(), [], [], fiche)
+        root = ET.fromstring(generer_svg(profil))
+        bandeau = next(
+            element for element in root.iter()
+            if element.tag.endswith("rect") and element.attrib.get("fill") == "#111111"
+        )
+        bas = float(bandeau.attrib["y"])
+        groupe = next(
+            element for element in root.iter()
+            if element.attrib.get("id") == "territoires-traverses"
+        )
+        textes = [element for element in groupe.iter() if element.tag.endswith("text")]
+        self.assertEqual(
+            ["".join(texte.itertext()) for texte in textes],
+            ["ISÈRE", "SAVOIE", "HAUTES-ALPES"],
+        )
+        self.assertTrue(all(float(texte.attrib["y"]) > bas + 42 for texte in textes))
+        frontieres = [
+            element for element in groupe.iter()
+            if element.attrib.get("class") == "frontiere-territoire"
+        ]
+        self.assertEqual(len(frontieres), 2)
+        distance = profil["trace"].longueur
+        for frontiere, km in zip(frontieres, (20, 50)):
+            self.assertAlmostEqual(
+                float(frontiere.attrib["x1"]), 100 + km / distance * 1200, delta=0.11,
+            )
+            self.assertEqual(float(frontiere.attrib["y1"]), bas + 42)
+            self.assertEqual(
+                float(frontiere.attrib["y2"]), bas + 42 + rendu.HAUTEUR_TERRITOIRES,
+            )
+        zero = next(
+            texte for texte in root.iter()
+            if texte.tag.endswith("text") and "".join(texte.itertext()) == "0"
+        )
+        self.assertEqual(float(zero.attrib["y"]), bas + 125)
+
+    def test_les_frontieres_invalides_omettent_le_bandeau_des_territoires(self):
+        cas = (
+            ("", "50", ""),
+            ("49.1, 2.4", "50", ""),
+            ("50", "20", ""),
+            ("500", "60", ""),
+        )
+        for frontiere_isere, frontiere_savoie, frontiere_alpes in cas:
+            with self.subTest(
+                frontiere_isere=frontiere_isere,
+                frontiere_savoie=frontiere_savoie,
+            ):
+                fiche = self._fiche()
+                fiche["territoires"] = [
+                    {"nom": "Isère", "km_gpx_frontiere": frontiere_isere},
+                    {"nom": "Savoie", "km_gpx_frontiere": frontiere_savoie},
+                    {"nom": "Hautes-Alpes", "km_gpx_frontiere": frontiere_alpes},
+                ]
+                profil = construire_profil(self._points(), [], [], fiche)
+                self.assertEqual(profil["territoires"], [])
+                self.assertTrue(profil["diagnostic"]["territoires"]["avertissements"])
+                self.assertNotIn('id="territoires-traverses"', generer_svg(profil))
+
     def test_les_graduations_orange_sont_limitees_au_relief(self):
         profil = construire_profil(self._points(), [], [], self._fiche())
         svg = generer_svg(profil)
@@ -486,10 +578,16 @@ class ProfilParcoursTest(unittest.TestCase):
             if texte.tag.endswith("text") and "".join(texte.itertext()) == "COL DU TEST"
         )
         nom = "".join(texte_nom.itertext())
-        longueur_nom = len(nom) * rendu.TAILLE_NOM_ETIQUETTE * rendu.RATIO_LARGEUR_TEXTE
+        longueur_nom = rendu._largeur_texte(nom, rendu.TAILLE_NOM_ETIQUETTE)
         fin_nom = label_y - (float(texte_nom.attrib["x"]) + longueur_nom)
         bas_picto = float(image.attrib["y"]) + rendu.HAUTEUR_PICTO
-        self.assertEqual(rendu.ECART_PICTO_LABEL, 0)
+        self.assertEqual(rendu.ECART_PICTO_LABEL, 8)
+        self.assertAlmostEqual(
+            rendu._largeur_texte("COL DE LA CROIX-DE-FER", 17), 170.85, delta=0.01,
+        )
+        self.assertAlmostEqual(
+            rendu._largeur_texte("COL DU GLANDON", 17), 124.1, delta=0.01,
+        )
         self.assertAlmostEqual(
             bas_picto, fin_nom - rendu.ECART_PICTO_LABEL, delta=0.11,
         )
