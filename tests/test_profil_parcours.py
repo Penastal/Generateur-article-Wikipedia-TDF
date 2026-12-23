@@ -116,8 +116,9 @@ class ProfilParcoursTest(unittest.TestCase):
         for image in images:
             href = image.attrib["{http://www.w3.org/1999/xlink}href"]
             self.assertTrue(href.startswith("data:image/png;base64,"))
-            self.assertEqual(image.attrib["width"], "36")
-            self.assertEqual(image.attrib["height"], "23.5")
+            self.assertEqual(image.attrib["width"], str(rendu.LARGEUR_PICTO))
+            self.assertEqual(image.attrib["height"], str(rendu.HAUTEUR_PICTO))
+            self.assertEqual(rendu.ECHELLE_PICTO, 1.15)
         self.assertEqual(len(crochets), 2)
         self.assertTrue(all(crochet.attrib["stroke"] == "#C8C8C8" for crochet in crochets))
         self.assertNotIn("<circle", svg)
@@ -343,6 +344,44 @@ class ProfilParcoursTest(unittest.TestCase):
             self.assertLess(float(morceaux[1]), bas)
             self.assertEqual(float(morceaux[3]), bas)
 
+    def test_valloire_reste_alignee_quand_la_marge_suffit(self):
+        profil = construire_profil(self._points(), [], [], self._fiche())
+        distance = profil["trace"].longueur
+        km_col = distance * 0.5
+        km_valloire = km_col + distance * 43.2 / 1200
+        profil["marqueurs"].extend([
+            {
+                "km": km_col,
+                "altitude": 1544,
+                "nom": "Col du Télégraphe",
+                "type": "col",
+                "detail": "11,8 km à 7 %",
+                "categorie_col": "",
+            },
+            {
+                "km": km_valloire,
+                "altitude": 1462,
+                "nom": "Valloire",
+                "type": "lieu",
+                "detail": "",
+            },
+        ])
+        root = ET.fromstring(generer_svg(profil))
+        groupe = next(
+            element for element in root.iter()
+            if element.tag.endswith("g")
+            and "rotate(-90)" in element.attrib.get("transform", "")
+            and "VALLOIRE" in "".join(element.itertext())
+        )
+        transformation = groupe.attrib["transform"].split()
+        label_x = float(transformation[0].replace("translate(", ""))
+        self.assertAlmostEqual(label_x, 100 + km_valloire / distance * 1200, delta=0.11)
+        self.assertFalse(any(
+            element.attrib.get("class") == "decroche-etiquette"
+            for element in root.iter()
+        ))
+        self.assertEqual(rendu.MARGE_COLLISION_HORIZONTALE, 2)
+
     def test_le_bandeau_des_kilometres_est_compact_et_plus_lisible(self):
         profil = construire_profil(self._points(), [], [], self._fiche())
         km_lieu = profil["trace"].longueur / 2
@@ -438,11 +477,16 @@ class ProfilParcoursTest(unittest.TestCase):
             self.assertEqual(
                 float(frontiere.attrib["y2"]), bas + 42 + rendu.HAUTEUR_TERRITOIRES,
             )
+            self.assertEqual(
+                float(frontiere.attrib["stroke-width"]),
+                rendu.EPAISSEUR_FRONTIERE_TERRITOIRE,
+            )
         zero = next(
             texte for texte in root.iter()
             if texte.tag.endswith("text") and "".join(texte.itertext()) == "0"
         )
-        self.assertEqual(float(zero.attrib["y"]), bas + 125)
+        self.assertEqual(float(zero.attrib["y"]), bas + 105)
+        self.assertEqual(float(root.attrib["height"]), bas + 130)
 
     def test_les_frontieres_invalides_omettent_le_bandeau_des_territoires(self):
         cas = (
@@ -581,7 +625,7 @@ class ProfilParcoursTest(unittest.TestCase):
         longueur_nom = rendu._largeur_texte(nom, rendu.TAILLE_NOM_ETIQUETTE)
         fin_nom = label_y - (float(texte_nom.attrib["x"]) + longueur_nom)
         bas_picto = float(image.attrib["y"]) + rendu.HAUTEUR_PICTO
-        self.assertEqual(rendu.ECART_PICTO_LABEL, 8)
+        self.assertEqual(rendu.ECART_PICTO_LABEL, 2)
         self.assertAlmostEqual(
             rendu._largeur_texte("COL DE LA CROIX-DE-FER", 17), 170.85, delta=0.01,
         )
@@ -603,6 +647,20 @@ class ProfilParcoursTest(unittest.TestCase):
         self.assertTrue(all(
             connecteur.attrib["stroke"] == "#777777" for connecteur in connecteurs
         ))
+        self.assertTrue(all(
+            float(connecteur.attrib["stroke-width"]) == rendu.EPAISSEUR_LIAISON
+            for connecteur in connecteurs
+        ))
+        solide = next(
+            connecteur for connecteur in connecteurs
+            if connecteur.attrib["class"] == "liaison-etiquette"
+        )
+        morceaux = solide.attrib["d"].split()
+        self.assertAlmostEqual(
+            float(morceaux[3]) - float(morceaux[1]),
+            rendu.ECART_LABEL_PROFIL - 4,
+            delta=0.11,
+        )
 
     def test_un_col_coche_dans_la_bdd_est_associe_au_sommet_gpx(self):
         points = self._points()

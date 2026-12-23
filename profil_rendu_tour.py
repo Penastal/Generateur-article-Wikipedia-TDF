@@ -18,12 +18,16 @@ PIXELS_PAR_100M = 12
 GRADUATION_ALTITUDE_M = 100
 POLICE = "Univers Condensed, Roboto Condensed, Arial Narrow, Arial, Helvetica, sans-serif"
 HAUTEUR_BANDEAU_KM = 42
-HAUTEUR_TERRITOIRES = 44
+HAUTEUR_TERRITOIRES = 32
+EPAISSEUR_FRONTIERE_TERRITOIRE = 2
+EPAISSEUR_LIAISON = 1.5
+MARGE_COLLISION_HORIZONTALE = 2
 TAILLE_KM = 14
 TAILLE_TERRITOIRE = 14
-LARGEUR_PICTO = 36
-HAUTEUR_PICTO = 23.5
-ECART_PICTO_LABEL = 8
+ECHELLE_PICTO = 1.15
+LARGEUR_PICTO = 36 * ECHELLE_PICTO
+HAUTEUR_PICTO = 23.5 * ECHELLE_PICTO
+ECART_PICTO_LABEL = 2
 ECART_ALTITUDE_NOM = 2
 EPAISSEUR_CROCHET = 4
 LISSAGE_RENDU_POINTS = 11
@@ -171,16 +175,16 @@ def _svg_territoires(segments: list[dict], x_km, bas: float) -> list[str]:
                 f'<line class="frontiere-territoire" x1="{_coordonnees(debut)}" '
                 f'y1="{_coordonnees(haut)}" x2="{_coordonnees(debut)}" '
                 f'y2="{_coordonnees(haut + HAUTEUR_TERRITOIRES)}" '
-                'stroke="#777777" stroke-width="1"/>'
+                f'stroke="#777777" stroke-width="{EPAISSEUR_FRONTIERE_TERRITOIRE}"/>'
             )
         lignes = _lignes_territoire(segment["nom"], fin - debut)
-        y = haut + (27 if len(lignes) == 1 else 15)
+        y = haut + (21 if len(lignes) == 1 else 11)
         for ligne in lignes:
             svg.append(_texte(
                 debut + (2 if index == 0 else 5), y, ligne,
                 TAILLE_TERRITOIRE, fill="#777777",
             ))
-            y += 16
+            y += 15
     svg.append('</g>')
     return svg
 
@@ -233,7 +237,7 @@ def _etiquettes(marqueurs: list[dict], x_km, y_profile, gauche: float, droite: f
             label_x = min(max(x + dx, gauche + 18), droite - 18)
             deporte = abs(label_x - x) > 2
             label_y = (
-                y_courbe - (60 if deporte else 18) + dy
+                y_courbe - (60 if deporte else ECART_LABEL_PROFIL) + dy
                 if est_col else y_courbe - ECART_LABEL_PROFIL
             )
             placement = {
@@ -244,7 +248,7 @@ def _etiquettes(marqueurs: list[dict], x_km, y_profile, gauche: float, droite: f
                 "nom": nom,
                 "altitude": altitude,
                 "offset_nom": offset_nom,
-                "gauche": label_x - (22 if est_col else 21),
+                "gauche": label_x - (22 if est_col else 16),
                 "droite": label_x + (22 if detail or est_col else 7),
                 "fin_nom": label_y - offset_nom - longueur_nom,
                 "haut_texte": label_y - longueur,
@@ -256,8 +260,8 @@ def _etiquettes(marqueurs: list[dict], x_km, y_profile, gauche: float, droite: f
             collisions = [
                 autre for autre in occupations
                 if not (
-                    placement["droite"] + 4 <= autre["gauche"]
-                    or placement["gauche"] - 4 >= autre["droite"]
+                    placement["droite"] + MARGE_COLLISION_HORIZONTALE <= autre["gauche"]
+                    or placement["gauche"] - MARGE_COLLISION_HORIZONTALE >= autre["droite"]
                     or placement["bas"] + 4 <= autre["haut"]
                     or placement["haut"] - 4 >= autre["bas"]
                 )
@@ -302,7 +306,7 @@ def generer_svg_tour(profil: dict) -> str:
         if decalage:
             bas += decalage
             etiquettes = list(_etiquettes(marqueurs, x_km, y_profile, gauche, droite))
-    hauteur = math.ceil(bas + (150 if territoires else 130))
+    hauteur = math.ceil(bas + 130)
 
     indices = list(range(0, len(trace.points), max(1, len(trace.points) // 1200)))
     if indices[-1] != len(trace.points) - 1:
@@ -390,16 +394,16 @@ def generer_svg_tour(profil: dict) -> str:
                         f"L{_coordonnees(x)} {_coordonnees(y_coude)} "
                         f"L{_coordonnees(x)} {_coordonnees(y_courbe)}")
             svg.append(f'<path class="decroche-etiquette" d="{decroche}" fill="none" '
-                       f'stroke="{couleur}" stroke-width="1.2"/>')
+                       f'stroke="{couleur}" stroke-width="{EPAISSEUR_LIAISON}"/>')
         else:
             liaison = (f"M{_coordonnees(x)} {_coordonnees(label_y + 4)} "
                        f"L{_coordonnees(x)} {_coordonnees(y_courbe)}")
             svg.append(f'<path class="liaison-etiquette" d="{liaison}" fill="none" '
-                       f'stroke="{couleur}" stroke-width="1.2"/>')
+                       f'stroke="{couleur}" stroke-width="{EPAISSEUR_LIAISON}"/>')
         liaison_point = (f"M{_coordonnees(x)} {_coordonnees(y_courbe)} "
                          f"L{_coordonnees(x)} {_coordonnees(bas)}")
         svg.append(f'<path class="liaison-point" d="{liaison_point}" fill="none" '
-                   f'stroke="{couleur}" stroke-width="1.2" stroke-dasharray="4 4"/>')
+                   f'stroke="{couleur}" stroke-width="{EPAISSEUR_LIAISON}" stroke-dasharray="4 4"/>')
         if marqueur["type"] == "col":
             svg.append(_image_col(
                 str(marqueur.get("categorie_col") or ""),
@@ -430,7 +434,7 @@ def generer_svg_tour(profil: dict) -> str:
                           fill=JAUNE_TDF, poids=700, ancrage="middle"))
     if territoires:
         svg.extend(_svg_territoires(territoires, x_km, bas))
-    y_bornes = bas + (125 if territoires else 105)
+    y_bornes = bas + 105
     svg.append(_texte(gauche, y_bornes, "0", TAILLE_BORNES_DISTANCE, poids=700))
     svg.append(_texte(
         droite, y_bornes, f"{fr(distance)} km", TAILLE_BORNES_DISTANCE,
