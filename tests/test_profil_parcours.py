@@ -343,6 +343,11 @@ class ProfilParcoursTest(unittest.TestCase):
             ["40", "30", "40", "30"],
         )
         self.assertEqual(
+            [float(element.attrib["y"]) for element in elements],
+            [42, 74, 42, 74],
+        )
+        self.assertEqual(rendu.INTERLIGNE_SOUS_TEXTE_EXTREMITE, 32)
+        self.assertEqual(
             rendu.TAILLE_SOUS_TEXTE_EXTREMITE,
             rendu.TAILLE_NOM_EXTREMITE * 0.75,
         )
@@ -1080,6 +1085,20 @@ class ProfilParcoursTest(unittest.TestCase):
         self.assertEqual(
             [element.attrib["font-size"] for element in elements],
             ["40", "40", "30"],
+        )
+        self.assertEqual(
+            [float(element.attrib["y"]) for element in elements],
+            [42, 42, 74],
+        )
+        altitude_arrivee = next(
+            element for element in root.iter()
+            if element.tag.endswith("text")
+            and element.attrib.get("font-size") == "22"
+            and float(element.attrib["x"]) == 1290
+        )
+        self.assertEqual(
+            float(altitude_arrivee.attrib["y"]) - float(elements[-1].attrib["y"]),
+            rendu.ECART_ALTITUDE_EXTREMITE,
         )
         self.assertNotIn("Serge-Charles", generer_svg(profil))
 

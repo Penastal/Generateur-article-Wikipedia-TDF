@@ -40,6 +40,8 @@ TAILLE_NOM_ETIQUETTE = 17
 TAILLE_ALTITUDE_ETIQUETTE = 16
 TAILLE_NOM_EXTREMITE = 40
 TAILLE_SOUS_TEXTE_EXTREMITE = round(TAILLE_NOM_EXTREMITE * 0.75)
+INTERLIGNE_NOM_EXTREMITE = 42
+INTERLIGNE_SOUS_TEXTE_EXTREMITE = 32
 TAILLE_ALTITUDE_EXTREMITE = 22
 ECART_ALTITUDE_EXTREMITE = 34
 TAILLE_BORNES_DISTANCE = 26
@@ -486,15 +488,21 @@ def generer_svg_tour(profil: dict) -> str:
         ancrage = "start" if depart else "end"
         lignes = _lignes_extremite(marqueur["nom"])
         compose = bool(re.search(r"\s+-\s+", marqueur["nom"]))
+        y = INTERLIGNE_NOM_EXTREMITE
         for index, ligne_nom in enumerate(lignes):
+            if index:
+                y += (
+                    INTERLIGNE_SOUS_TEXTE_EXTREMITE if compose
+                    else INTERLIGNE_NOM_EXTREMITE
+                )
             taille = (
                 TAILLE_SOUS_TEXTE_EXTREMITE if compose and index else TAILLE_NOM_EXTREMITE
             )
             svg.append(_texte(
-                x, 42 + index * 42, ligne_nom, taille, poids=POIDS_EXTREMITE,
+                x, y, ligne_nom, taille, poids=POIDS_EXTREMITE,
                 ancrage=ancrage, contour=CONTOUR_EXTREMITE,
             ))
-        y = 42 * len(lignes) + ECART_ALTITUDE_EXTREMITE
+        y += ECART_ALTITUDE_EXTREMITE
         svg.append(_texte(x, y, f"{round(marqueur['altitude'])} m", TAILLE_ALTITUDE_EXTREMITE,
                           fill="#444444", ancrage=ancrage))
         if depart:
