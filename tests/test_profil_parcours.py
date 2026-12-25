@@ -409,6 +409,33 @@ class ProfilParcoursTest(unittest.TestCase):
         ))
         self.assertEqual(rendu.MARGE_COLLISION_HORIZONTALE, 2)
 
+    def test_seclin_reste_aligne_sans_decaler_carvin_et_lille(self):
+        kms = [
+            3, 5.8, 26.7, 34.4, 36.4, 48.7, 64.9, 82.9,
+            114.7, 144.4, 180.1, 192.3, 195.5, 206.9, 215.1, 226.8,
+        ]
+        noms = [
+            "Sarcelles", "Écouen", "Chantilly", "Creil", "Nogent-sur-Oise",
+            "Clermont", "Saint-Just-en-Chaussée", "Breteuil-sur-Noye", "Amiens",
+            "Doullens", "Arras", "Avion", "Lens", "Carvin", "Seclin", "Lille",
+        ]
+        marqueurs = [
+            {"km": km, "nom": nom, "altitude": 30, "type": "lieu", "detail": ""}
+            for km, nom in zip(kms, noms)
+        ]
+        placements = {
+            placement["marqueur"]["nom"]: placement
+            for placement in rendu._etiquettes(
+                marqueurs, lambda km: 100 + km / 235.1 * 1200,
+                lambda km: 600, 100, 1300,
+            )
+        }
+        self.assertLess(placements["Avion"]["label_x"], placements["Avion"]["x"])
+        for nom in ("Lens", "Carvin", "Seclin", "Lille"):
+            self.assertAlmostEqual(placements[nom]["label_x"], placements[nom]["x"])
+        xs = [placements[nom]["label_x"] for nom in noms]
+        self.assertEqual(xs, sorted(xs))
+
     def test_le_bandeau_des_kilometres_est_compact_et_plus_lisible(self):
         profil = construire_profil(self._points(), [], [], self._fiche())
         km_lieu = profil["trace"].longueur / 2
@@ -443,6 +470,82 @@ class ProfilParcoursTest(unittest.TestCase):
         self.assertEqual(rendu.TAILLE_BORNES_DISTANCE, 26)
         self.assertEqual(distance.attrib["font-size"], "26")
         self.assertEqual(zero.attrib["font-size"], "26")
+
+    def test_le_bandeau_separe_creil_et_nogent_sur_oise(self):
+        profil = construire_profil(self._points(), [], [], self._fiche())
+        distance = profil["trace"].longueur
+        kms = [
+            3, 5.8, 26.7, 34.4, 36.4, 48.7, 64.9, 82.9,
+            114.7, 144.4, 180.1, 192.3, 195.5, 206.9, 215.1, 226.8,
+        ]
+        noms = [
+            "Sarcelles", "Écouen", "Chantilly", "Creil", "Nogent-sur-Oise",
+            "Clermont", "Saint-Just-en-Chaussée", "Breteuil-sur-Noye", "Amiens",
+            "Doullens", "Arras", "Avion", "Lens", "Carvin", "Seclin", "Lille",
+        ]
+        for km, nom in zip(kms, noms):
+            profil["marqueurs"].append({
+                "km": km / 235.1 * distance,
+                "altitude": 50,
+                "nom": nom,
+                "type": "lieu",
+                "detail": "",
+            })
+        root = ET.fromstring(generer_svg(profil))
+        textes = [
+            element for element in root.iter()
+            if element.tag.endswith("text")
+            and element.attrib.get("fill") == rendu.JAUNE_TDF
+            and element.attrib.get("font-size") == "14"
+        ]
+        self.assertEqual(len(textes), len(kms))
+        self.assertNotEqual(
+            float(textes[3].attrib["y"]), float(textes[4].attrib["y"]),
+        )
+        rangees = {}
+        for texte in textes:
+            rangees.setdefault(float(texte.attrib["y"]), []).append(
+                float(texte.attrib["x"]),
+            )
+        for xs in rangees.values():
+            xs.sort()
+            for precedent, suivant in zip(xs, xs[1:]):
+                self.assertGreaterEqual(
+                    suivant - precedent, rendu.ECART_KM_BANDEAU - 0.11,
+                )
+        self.assertEqual(rendu.ECART_KM_BANDEAU, 40)
+
+    def test_le_bandeau_ajoute_une_rangee_pour_trois_kilometrages_proches(self):
+        profil = construire_profil(self._points(), [], [], self._fiche())
+        distance = profil["trace"].longueur
+        for fraction, nom in ((0.5, "A"), (0.501, "B"), (0.502, "C")):
+            profil["marqueurs"].append({
+                "km": distance * fraction,
+                "altitude": 100,
+                "nom": nom,
+                "type": "lieu",
+                "detail": "",
+            })
+        root = ET.fromstring(generer_svg(profil))
+        bandeau = next(
+            element for element in root.iter()
+            if element.tag.endswith("rect") and element.attrib.get("fill") == "#111111"
+        )
+        bas = float(bandeau.attrib["y"])
+        self.assertEqual(float(bandeau.attrib["height"]), 60)
+        self.assertEqual(float(root.attrib["height"]), bas + 148)
+        textes = [
+            element for element in root.iter()
+            if element.tag.endswith("text")
+            and element.attrib.get("fill") == rendu.JAUNE_TDF
+            and element.attrib.get("font-size") == "14"
+        ]
+        self.assertEqual(len({texte.attrib["y"] for texte in textes}), 3)
+        zero = next(
+            element for element in root.iter()
+            if element.tag.endswith("text") and "".join(element.itertext()) == "0"
+        )
+        self.assertEqual(float(zero.attrib["y"]), bas + 123)
 
     def test_les_territoires_sont_segmentes_par_leurs_frontieres_gpx(self):
         fiche = self._fiche()
@@ -910,7 +1013,7 @@ class ProfilParcoursTest(unittest.TestCase):
             "Éleu-dit-Leauwette",
         )
 
-    def test_un_nom_d_arrivee_long_utilise_sa_page_bdd(self):
+    def test_un_nom_d_arrivee_long_conserve_la_commune_et_le_lieu(self):
         fiche = self._fiche()
         fiche["arrivee"] = {
             "ville": "Lille",
@@ -919,10 +1022,16 @@ class ProfilParcoursTest(unittest.TestCase):
                 "page": "Marcq-en-Barœul",
             },
         }
+        nom = profil_module._nom_extremite(fiche, "arrivee", "Arrivée")
         self.assertEqual(
-            profil_module._nom_extremite(fiche, "arrivee", "Arrivée"),
-            "Marcq-en-Barœul",
+            nom,
+            "Marcq-en-Barœul - l'Hippodrome Serge-Charles de Marcq-en-Barœul",
         )
+        self.assertEqual(rendu._lignes_extremite(nom), [
+            "Marcq-en-Barœul",
+            "L'Hippodrome Serge-Charles de",
+            "Marcq-en-Barœul",
+        ])
 
     def test_le_fichier_svg_est_genere_sans_geocodage_reseau(self):
         points = self._points(11)

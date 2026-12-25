@@ -19,6 +19,8 @@ PIXELS_PAR_100M = 12
 GRADUATION_ALTITUDE_M = 100
 POLICE = "Univers Condensed, Roboto Condensed, Arial Narrow, Arial, Helvetica, sans-serif"
 HAUTEUR_BANDEAU_KM = 42
+ECART_KM_BANDEAU = 40
+INTERLIGNE_KM = 18
 HAUTEUR_TERRITOIRES = 40
 EPAISSEUR_FRONTIERE_TERRITOIRE = 2
 EPAISSEUR_LIAISON = 1.5
@@ -200,8 +202,29 @@ def _lignes_territoire(nom: str, largeur: float) -> list[str]:
     return lignes
 
 
-def _svg_territoires(segments: list[dict], x_km, bas: float) -> list[str]:
-    haut = bas + HAUTEUR_BANDEAU_KM
+def _placements_kilometres(marqueurs: list[dict], x_km) -> list[tuple[dict, float, int]]:
+    derniers_x = []
+    placements = []
+    for marqueur in sorted(marqueurs, key=lambda item: item["km"]):
+        if marqueur["type"] in ("depart", "arrivee"):
+            continue
+        x = x_km(marqueur["km"])
+        rangee = next(
+            (index for index, dernier in enumerate(derniers_x)
+             if x - dernier >= ECART_KM_BANDEAU),
+            None,
+        )
+        if rangee is None:
+            rangee = len(derniers_x)
+            derniers_x.append(-math.inf)
+        derniers_x[rangee] = x
+        placements.append((marqueur, x, rangee))
+    return placements
+
+
+def _svg_territoires(segments: list[dict], x_km, bas: float,
+                     hauteur_bandeau: float) -> list[str]:
+    haut = bas + hauteur_bandeau
     svg = ['<g id="territoires-traverses">']
     for index, segment in enumerate(segments):
         debut = x_km(segment["km_debut"])
@@ -245,15 +268,13 @@ def _image_col(categorie: str, x: float, y: float) -> str:
 
 
 def _etiquettes(marqueurs: list[dict], x_km, y_profile, gauche: float, droite: float):
-    occupations = []
     candidats_horizontaux = [(0, 0)]
-    candidats_horizontaux.extend((dx, 0) for dx in (42, -42, 84, -84, 126, -126))
+    candidats_horizontaux.extend((dx, 0) for dx in (-42, 42, -84, 84, -126, 126))
     candidats_cols = list(candidats_horizontaux)
     for dy in (-50, -100, -150, -200, -250):
-        candidats_cols.extend((dx, dy) for dx in (0, 42, -42, 84, -84))
-    for marqueur in sorted(marqueurs, key=lambda item: item["km"]):
-        if marqueur["type"] in ("depart", "arrivee"):
-            continue
+        candidats_cols.extend((dx, dy) for dx in (0, -42, 42, -84, 84))
+
+    def candidats_pour(marqueur: dict) -> list[dict]:
         nom = _nom_vertical(marqueur["nom"])
         altitude = f"{round(marqueur['altitude'])} m"
         detail = str(marqueur.get("detail") or "")
@@ -267,8 +288,7 @@ def _etiquettes(marqueurs: list[dict], x_km, y_profile, gauche: float, droite: f
         y_courbe = y_profile(marqueur["km"])
         est_col = marqueur["type"] == "col"
         candidats = candidats_cols if est_col else candidats_horizontaux
-        meilleur_score = None
-        meilleur_placement = None
+        placements = []
         for dx, dy in candidats:
             label_x = min(max(x + dx, gauche + 18), droite - 18)
             deporte = abs(label_x - x) > 2
@@ -276,7 +296,7 @@ def _etiquettes(marqueurs: list[dict], x_km, y_profile, gauche: float, droite: f
                 y_courbe - (60 if deporte else ECART_LABEL_PROFIL) + dy
                 if est_col else y_courbe - ECART_LABEL_PROFIL
             )
-            placement = {
+            placements.append({
                 "marqueur": marqueur,
                 "x": x,
                 "label_x": label_x,
@@ -292,17 +312,71 @@ def _etiquettes(marqueurs: list[dict], x_km, y_profile, gauche: float, droite: f
                     HAUTEUR_PICTO + ECART_PICTO_LABEL if est_col else 0
                 ),
                 "bas": label_y + 4,
-            }
-            collisions = [
-                autre for autre in occupations
-                if not (
-                    placement["droite"] + MARGE_COLLISION_HORIZONTALE <= autre["gauche"]
-                    or placement["gauche"] - MARGE_COLLISION_HORIZONTALE >= autre["droite"]
-                    or placement["bas"] + 4 <= autre["haut"]
-                    or placement["haut"] - 4 >= autre["bas"]
-                )
-            ]
-            score = (len(collisions), abs(dx) + abs(dy) * 0.25)
+                "cout": abs(dx) + abs(dy) * 0.25,
+            })
+        return placements
+
+    def collision(a: dict, b: dict) -> bool:
+        return not (
+            a["droite"] + MARGE_COLLISION_HORIZONTALE <= b["gauche"]
+            or a["gauche"] - MARGE_COLLISION_HORIZONTALE >= b["droite"]
+            or a["bas"] + 4 <= b["haut"]
+            or a["haut"] - 4 >= b["bas"]
+        )
+
+    def ordre_invalide(a: dict, b: dict) -> bool:
+        chevauchement_vertical = not (
+            a["bas"] + 4 <= b["haut"] or b["bas"] + 4 <= a["haut"]
+        )
+        return chevauchement_vertical and a["label_x"] > b["label_x"] + 0.01
+
+    def chemin_valide(chemin: list[dict]) -> bool:
+        return all(
+            not collision(a, b) and not ordre_invalide(a, b)
+            for index, a in enumerate(chemin)
+            for b in chemin[index + 1:]
+        )
+
+    tries = sorted(
+        (m for m in marqueurs if m["type"] not in ("depart", "arrivee")),
+        key=lambda item: item["km"],
+    )
+    tous_les_candidats = [candidats_pour(marqueur) for marqueur in tries]
+    if tous_les_candidats:
+        etats = {
+            index: (placement["cout"], [placement])
+            for index, placement in enumerate(tous_les_candidats[0])
+        }
+        for courants in tous_les_candidats[1:]:
+            suivants = {}
+            for index, actuel in enumerate(courants):
+                meilleur = None
+                for cout, chemin in etats.values():
+                    precedent = chemin[-1]
+                    if collision(precedent, actuel) or ordre_invalide(precedent, actuel):
+                        continue
+                    candidat = (cout + actuel["cout"], chemin + [actuel])
+                    if meilleur is None or candidat[0] < meilleur[0]:
+                        meilleur = candidat
+                if meilleur is not None:
+                    suivants[index] = meilleur
+            if not suivants:
+                etats = {}
+                break
+            etats = suivants
+        if etats:
+            chemin = min(etats.values(), key=lambda item: item[0])[1]
+            if chemin_valide(chemin):
+                yield from chemin
+                return
+
+    occupations = []
+    for marqueur, candidats in reversed(list(zip(tries, tous_les_candidats))):
+        meilleur_score = None
+        meilleur_placement = None
+        for placement in candidats:
+            collisions = [autre for autre in occupations if collision(placement, autre)]
+            score = (len(collisions), placement["cout"])
             if meilleur_score is None or score < meilleur_score:
                 meilleur_score = score
                 meilleur_placement = placement
@@ -342,7 +416,15 @@ def generer_svg_tour(profil: dict) -> str:
         if decalage:
             bas += decalage
             etiquettes = list(_etiquettes(marqueurs, x_km, y_profile, gauche, droite))
-    hauteur = math.ceil(bas + (135 if territoires else 130))
+    placements_kilometres = _placements_kilometres(marqueurs, x_km)
+    nb_rangees = max(
+        (rangee + 1 for _, _, rangee in placements_kilometres), default=0,
+    )
+    hauteur_bandeau = (
+        HAUTEUR_BANDEAU_KM + max(0, nb_rangees - 2) * INTERLIGNE_KM
+    )
+    surplus_bandeau = hauteur_bandeau - HAUTEUR_BANDEAU_KM
+    hauteur = math.ceil(bas + (135 if territoires else 130) + surplus_bandeau)
 
     indices = list(range(0, len(trace.points), max(1, len(trace.points) // 1200)))
     if indices[-1] != len(trace.points) - 1:
@@ -454,21 +536,15 @@ def generer_svg_tour(profil: dict) -> str:
         svg.append('</g>')
 
     svg.append(f'<rect x="{gauche}" y="{bas}" width="{droite - gauche}" '
-               f'height="{HAUTEUR_BANDEAU_KM}" fill="#111111"/>')
-    derniers_x = [-math.inf, -math.inf]
-    for index, marqueur in enumerate(sorted(marqueurs, key=lambda item: item["km"])):
-        if marqueur["type"] in ("depart", "arrivee"):
-            continue
-        x = x_km(marqueur["km"])
-        rangee = 0 if x - derniers_x[0] >= 56 else 1
-        if x - derniers_x[rangee] < 56:
-            rangee = index % 2
-        derniers_x[rangee] = x
-        svg.append(_texte(x, bas + 16 + rangee * 18, fr(marqueur["km"]), TAILLE_KM,
-                          fill=JAUNE_TDF, poids=700, ancrage="middle"))
+               f'height="{hauteur_bandeau}" fill="#111111"/>')
+    for marqueur, x, rangee in placements_kilometres:
+        svg.append(_texte(
+            x, bas + 16 + rangee * INTERLIGNE_KM, fr(marqueur["km"]), TAILLE_KM,
+            fill=JAUNE_TDF, poids=700, ancrage="middle",
+        ))
     if territoires:
-        svg.extend(_svg_territoires(territoires, x_km, bas))
-    y_bornes = bas + (110 if territoires else 105)
+        svg.extend(_svg_territoires(territoires, x_km, bas, hauteur_bandeau))
+    y_bornes = bas + (110 if territoires else 105) + surplus_bandeau
     svg.append(_texte(gauche, y_bornes, "0", TAILLE_BORNES_DISTANCE, poids=700))
     svg.append(_texte(
         droite, y_bornes, f"{fr(distance)} km", TAILLE_BORNES_DISTANCE,
