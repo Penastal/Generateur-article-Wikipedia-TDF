@@ -146,16 +146,17 @@ class ProfilParcoursTest(unittest.TestCase):
         self.assertAlmostEqual(x_droit - rendu.EPAISSEUR_CROCHET / 2, droite)
 
     def test_le_lissage_rendu_attenue_les_micropics_sans_modifier_la_trace(self):
-        altitudes = [100.0] * 9 + [180.0] + [100.0] * 9
+        altitudes = [100.0] * 20 + [180.0] + [100.0] * 20
+        pic = 20
         original = list(altitudes)
         lisse = rendu._lisser_altitudes_rendu(altitudes)
         self.assertEqual(altitudes, original)
         self.assertLess(max(lisse), max(original))
         demi_fenetre = rendu.LISSAGE_RENDU_POINTS // 2
-        fenetre = original[9 - demi_fenetre:9 + demi_fenetre + 1]
-        self.assertAlmostEqual(lisse[9], sum(fenetre) / len(fenetre))
-        self.assertGreaterEqual(rendu.LISSAGE_RENDU_POINTS, 11)
-        self.assertLess(max(lisse), 110)
+        fenetre = original[pic - demi_fenetre:pic + demi_fenetre + 1]
+        self.assertAlmostEqual(lisse[pic], sum(fenetre) / len(fenetre))
+        self.assertEqual(rendu.LISSAGE_RENDU_POINTS, 15)
+        self.assertLess(max(lisse), 100 + 80 / 11)
         points = [
             moteur.Point(45, 6 + i * 0.0001, altitude)
             for i, altitude in enumerate(altitudes)
@@ -309,6 +310,30 @@ class ProfilParcoursTest(unittest.TestCase):
         self.assertEqual(len(lignes), 4)
         for ligne in lignes:
             self.assertLessEqual(len("".join(ligne.itertext())), 20)
+
+    def test_les_extremites_composees_conservent_la_commune_et_le_lieu(self):
+        fiche = self._fiche()
+        nom_depart = "MARCQ-EN-BARŒUL - HIPPODROME CROISÉ-LAROCHE"
+        fiche["depart"] = {
+            "ville": "Marcq-en-Barœul",
+            "page": "Marcq-en-Barœul",
+            "lieu_reel": {"ville": nom_depart, "page": "Marcq-en-Barœul"},
+        }
+        fiche["arrivee"] = {"ville": "LE BOURG-D'OISANS - L'ALPE D'HUEZ"}
+        profil = construire_profil(self._points(), [], [], fiche)
+        self.assertEqual(profil["marqueurs"][0]["nom"], nom_depart)
+        root = ET.fromstring(generer_svg(profil))
+        lignes = [
+            "".join(element.itertext()) for element in root.iter()
+            if element.tag.endswith("text") and element.attrib.get("font-size") == "40"
+        ]
+        self.assertEqual(lignes, [
+            "Marcq-en-Barœul",
+            "Hippodrome Croisé-Laroche",
+            "Le Bourg-d'Oisans",
+            "L'Alpe d'Huez",
+        ])
+        self.assertNotIn("…", "".join(lignes))
 
     def test_deux_localites_proches_utilisent_un_decroche_plein(self):
         profil = construire_profil(self._points(), [], [], self._fiche())

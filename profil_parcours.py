@@ -93,7 +93,7 @@ def _nom_extremite(fiche: dict, cle: str, defaut: str) -> str:
     reel = extremite.get("lieu_reel") or extremite
     nom = str(reel.get("ville") or extremite.get("ville") or defaut)
     page = str(reel.get("page") or "").strip()
-    return page if len(nom) > 30 and page else nom
+    return page if len(nom) > 30 and page and not re.search(r"\s+-\s+", nom) else nom
 
 
 def _km_frontiere(value) -> float | None:

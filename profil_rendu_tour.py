@@ -5,6 +5,7 @@ from __future__ import annotations
 import base64
 import html
 import math
+import re
 import textwrap
 from bisect import bisect_left
 from pathlib import Path
@@ -31,7 +32,7 @@ HAUTEUR_PICTO = 23.5 * ECHELLE_PICTO
 ECART_PICTO_LABEL = 2
 ECART_ALTITUDE_NOM = 2
 EPAISSEUR_CROCHET = 4
-LISSAGE_RENDU_POINTS = 11
+LISSAGE_RENDU_POINTS = 15
 ECART_LABEL_PROFIL = 50
 TAILLE_NOM_ETIQUETTE = 17
 TAILLE_ALTITUDE_ETIQUETTE = 16
@@ -43,6 +44,10 @@ POIDS_EXTREMITE = 900
 CONTOUR_EXTREMITE = 1.2
 RATIO_CENTRE_TEXTE_VERTICAL = 0.35
 RATIO_LARGEUR_TEXTE = 0.62
+LARGEUR_EXTREMITE_COMPOSEE = 30
+PARTICULES_NOM = {
+    "au", "aux", "d", "de", "des", "du", "en", "l", "la", "le", "les", "sous", "sur",
+}
 LARGEURS_CARACTERES = {
     caractere: ratio
     for ratio, caracteres in (
@@ -141,13 +146,42 @@ def _texte(x: float, y: float, valeur: str, taille: float = 14,
             f'text-anchor="{ancrage}"{contour_svg}>{html.escape(str(valeur))}</text>')
 
 
-def _lignes_nom(nom: str, largeur: int = 20, maximum: int = 3) -> list[str]:
+def _casse_titre(valeur: str) -> str:
+    morceaux = re.split(r"(\s+|-|'|’)", str(valeur).strip().lower())
+    premier_mot = True
+    for index, morceau in enumerate(morceaux):
+        if not morceau or morceau.isspace() or morceau in {"-", "'", "’"}:
+            continue
+        if premier_mot or morceau not in PARTICULES_NOM:
+            morceaux[index] = morceau[:1].upper() + morceau[1:]
+        premier_mot = False
+    return "".join(morceaux)
+
+
+def _lignes_nom(nom: str, largeur: int = 20, maximum: int = 3,
+                majuscules: bool = True) -> list[str]:
+    texte = str(nom).upper() if majuscules else _casse_titre(nom)
     lignes = textwrap.wrap(
-        str(nom).upper(), width=largeur,
+        texte, width=largeur,
         break_long_words=False, break_on_hyphens=False,
     ) or [""]
     if len(lignes) > maximum:
         lignes = lignes[:maximum]
+        lignes[-1] += "…"
+    return lignes
+
+
+def _lignes_extremite(nom: str) -> list[str]:
+    parties = re.split(r"\s+-\s+", str(nom).strip(), maxsplit=1)
+    if len(parties) == 1:
+        return _lignes_nom(nom, 20, 2)
+    lignes = []
+    for partie in parties:
+        lignes.extend(_lignes_nom(
+            partie, LARGEUR_EXTREMITE_COMPOSEE, 3, majuscules=False,
+        ))
+    if len(lignes) > 3:
+        lignes = lignes[:3]
         lignes[-1] += "…"
     return lignes
 
@@ -366,7 +400,7 @@ def generer_svg_tour(profil: dict) -> str:
         depart = marqueur["type"] == "depart"
         x = gauche + MARGE_EXTREMITE if depart else droite - MARGE_EXTREMITE
         ancrage = "start" if depart else "end"
-        lignes = _lignes_nom(marqueur["nom"], 20, 2)
+        lignes = _lignes_extremite(marqueur["nom"])
         for index, ligne_nom in enumerate(lignes):
             svg.append(_texte(
                 x, 42 + index * 42, ligne_nom, 40, poids=POIDS_EXTREMITE,
