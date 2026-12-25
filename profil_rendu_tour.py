@@ -39,7 +39,7 @@ ECART_LABEL_PROFIL = 50
 TAILLE_NOM_ETIQUETTE = 17
 TAILLE_ALTITUDE_ETIQUETTE = 16
 TAILLE_NOM_EXTREMITE = 40
-TAILLE_SOUS_TEXTE_EXTREMITE = round(TAILLE_NOM_EXTREMITE * 0.75)
+TAILLE_SOUS_TEXTE_EXTREMITE = 25
 INTERLIGNE_NOM_EXTREMITE = 42
 INTERLIGNE_SOUS_TEXTE_EXTREMITE = 32
 TAILLE_ALTITUDE_EXTREMITE = 22
@@ -198,7 +198,7 @@ def _lignes_territoire(nom: str, largeur: float) -> list[str]:
     ))
     lignes = textwrap.wrap(
         str(nom).upper(), width=largeur_caracteres,
-        break_long_words=True, break_on_hyphens=True,
+        break_long_words=False, break_on_hyphens=True,
     ) or [""]
     if len(lignes) > 2:
         lignes = lignes[:2]
@@ -226,25 +226,65 @@ def _placements_kilometres(marqueurs: list[dict], x_km) -> list[tuple[dict, floa
     return placements
 
 
-def _svg_territoires(segments: list[dict], x_km, bas: float,
-                     hauteur_bandeau: float) -> list[str]:
-    haut = bas + hauteur_bandeau
-    svg = ['<g id="territoires-traverses">']
+def _placements_territoires(segments: list[dict], x_km) -> tuple[list[dict], int]:
+    placements = []
+    niveaux = []
     for index, segment in enumerate(segments):
         debut = x_km(segment["km_debut"])
         fin = x_km(segment["km_fin"])
+        lignes = _lignes_territoire(segment["nom"], fin - debut)
+        x_texte = debut + (2 if index == 0 else 5)
+        largeur = max(
+            _largeur_texte(ligne, TAILLE_TERRITOIRE) for ligne in lignes
+        )
+        placement = {
+            "index": index,
+            "debut": debut,
+            "lignes": lignes,
+            "x_texte": x_texte,
+            "gauche": x_texte,
+            "droite": x_texte + largeur,
+        }
+        niveau = 0
+        while True:
+            if niveau == len(niveaux):
+                niveaux.append([])
+            if not any(
+                placement["gauche"] < autre["droite"] + 2
+                and placement["droite"] + 2 > autre["gauche"]
+                for autre in niveaux[niveau]
+            ):
+                break
+            niveau += 1
+        placement["niveau"] = niveau
+        niveaux[niveau].append(placement)
+        placements.append(placement)
+    return placements, len(niveaux)
+
+
+def _svg_territoires(placements: list[dict], nb_niveaux: int, bas: float,
+                     hauteur_bandeau: float) -> list[str]:
+    haut = bas + hauteur_bandeau
+    hauteur = HAUTEUR_TERRITOIRES * nb_niveaux
+    svg = ['<g id="territoires-traverses">']
+    for placement in placements:
+        index = placement["index"]
+        debut = placement["debut"]
         if index:
             svg.append(
                 f'<line class="frontiere-territoire" x1="{_coordonnees(debut)}" '
                 f'y1="{_coordonnees(haut)}" x2="{_coordonnees(debut)}" '
-                f'y2="{_coordonnees(haut + HAUTEUR_TERRITOIRES)}" '
+                f'y2="{_coordonnees(haut + hauteur)}" '
                 f'stroke="#777777" stroke-width="{EPAISSEUR_FRONTIERE_TERRITOIRE}"/>'
             )
-        lignes = _lignes_territoire(segment["nom"], fin - debut)
-        y = haut + (26 if len(lignes) == 1 else 16)
+        lignes = placement["lignes"]
+        y = (
+            haut + placement["niveau"] * HAUTEUR_TERRITOIRES
+            + (26 if len(lignes) == 1 else 16)
+        )
         for ligne in lignes:
             svg.append(_texte(
-                debut + (2 if index == 0 else 5), y, ligne,
+                placement["x_texte"], y, ligne,
                 TAILLE_TERRITOIRE, fill="#777777",
             ))
             y += 19
@@ -428,7 +468,16 @@ def generer_svg_tour(profil: dict) -> str:
         HAUTEUR_BANDEAU_KM + max(0, nb_rangees - 2) * INTERLIGNE_KM
     )
     surplus_bandeau = hauteur_bandeau - HAUTEUR_BANDEAU_KM
-    hauteur = math.ceil(bas + (135 if territoires else 130) + surplus_bandeau)
+    placements_territoires, nb_niveaux_territoires = (
+        _placements_territoires(territoires, x_km) if territoires else ([], 0)
+    )
+    surplus_territoires = (
+        HAUTEUR_TERRITOIRES * max(0, nb_niveaux_territoires - 1)
+        if territoires else 0
+    )
+    hauteur = math.ceil(
+        bas + (135 if territoires else 130) + surplus_bandeau + surplus_territoires
+    )
 
     indices = list(range(0, len(trace.points), max(1, len(trace.points) // 1200)))
     if indices[-1] != len(trace.points) - 1:
@@ -557,8 +606,12 @@ def generer_svg_tour(profil: dict) -> str:
             fill=JAUNE_TDF, poids=700, ancrage="middle",
         ))
     if territoires:
-        svg.extend(_svg_territoires(territoires, x_km, bas, hauteur_bandeau))
-    y_bornes = bas + (110 if territoires else 105) + surplus_bandeau
+        svg.extend(_svg_territoires(
+            placements_territoires, nb_niveaux_territoires, bas, hauteur_bandeau,
+        ))
+    y_bornes = (
+        bas + (110 if territoires else 105) + surplus_bandeau + surplus_territoires
+    )
     svg.append(_texte(gauche, y_bornes, "0", TAILLE_BORNES_DISTANCE, poids=700))
     svg.append(_texte(
         droite, y_bornes, f"{fr(distance)} km", TAILLE_BORNES_DISTANCE,

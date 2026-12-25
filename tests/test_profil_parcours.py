@@ -329,7 +329,7 @@ class ProfilParcoursTest(unittest.TestCase):
         elements = [
             element for element in root.iter()
             if element.tag.endswith("text")
-            and element.attrib.get("font-size") in ("40", "30")
+            and element.attrib.get("font-size") in ("40", "25")
         ]
         lignes = ["".join(element.itertext()) for element in elements]
         self.assertEqual(lignes, [
@@ -340,17 +340,14 @@ class ProfilParcoursTest(unittest.TestCase):
         ])
         self.assertEqual(
             [element.attrib["font-size"] for element in elements],
-            ["40", "30", "40", "30"],
+            ["40", "25", "40", "25"],
         )
         self.assertEqual(
             [float(element.attrib["y"]) for element in elements],
             [42, 74, 42, 74],
         )
         self.assertEqual(rendu.INTERLIGNE_SOUS_TEXTE_EXTREMITE, 32)
-        self.assertEqual(
-            rendu.TAILLE_SOUS_TEXTE_EXTREMITE,
-            rendu.TAILLE_NOM_EXTREMITE * 0.75,
-        )
+        self.assertEqual(rendu.TAILLE_SOUS_TEXTE_EXTREMITE, 25)
         self.assertNotIn("…", "".join(lignes))
 
     def test_deux_localites_proches_utilisent_un_decroche_plein(self):
@@ -675,6 +672,60 @@ class ProfilParcoursTest(unittest.TestCase):
         self.assertTrue(all(
             float(texte.attrib["font-size"]) == 18.2 for texte in textes
         ))
+
+    def test_les_territoires_qui_se_chevauchent_utilisent_deux_niveaux(self):
+        fiche = self._fiche()
+        distance = construire_profil(self._points(), [], [], fiche)["trace"].longueur
+        fiche["territoires"] = [
+            {"nom": "Seine", "km_gpx_frontiere": str(distance * 0.005)},
+            {"nom": "Seine-et-Oise", "km_gpx_frontiere": str(distance * 0.09)},
+            {"nom": "Oise", "km_gpx_frontiere": ""},
+        ]
+        profil = construire_profil(self._points(), [], [], fiche)
+        distance = profil["trace"].longueur
+        placements, nb_niveaux = rendu._placements_territoires(
+            profil["territoires"], lambda km: 100 + km / distance * 1200,
+        )
+        self.assertEqual(nb_niveaux, 2)
+        self.assertEqual([placement["niveau"] for placement in placements], [0, 1, 0])
+        self.assertEqual(placements[0]["lignes"], ["SEINE"])
+        self.assertEqual(placements[1]["lignes"], ["SEINE-", "ET-OISE"])
+
+        root = ET.fromstring(generer_svg(profil))
+        bandeau = next(
+            element for element in root.iter()
+            if element.tag.endswith("rect") and element.attrib.get("fill") == "#111111"
+        )
+        bas = float(bandeau.attrib["y"])
+        groupe = next(
+            element for element in root.iter()
+            if element.attrib.get("id") == "territoires-traverses"
+        )
+        textes = [element for element in groupe.iter() if element.tag.endswith("text")]
+        self.assertEqual(
+            ["".join(texte.itertext()) for texte in textes],
+            ["SEINE", "SEINE-", "ET-OISE", "OISE"],
+        )
+        self.assertEqual(
+            [float(texte.attrib["y"]) for texte in textes],
+            [bas + 68, bas + 98, bas + 117, bas + 68],
+        )
+        for frontiere in groupe.iter():
+            if frontiere.attrib.get("class") == "frontiere-territoire":
+                self.assertEqual(
+                    float(frontiere.attrib["y2"]),
+                    bas + 42 + 2 * rendu.HAUTEUR_TERRITOIRES,
+                )
+        self.assertEqual(
+            float(root.attrib["height"]), bas + 135 + rendu.HAUTEUR_TERRITOIRES,
+        )
+        zero = next(
+            element for element in root.iter()
+            if element.tag.endswith("text") and "".join(element.itertext()) == "0"
+        )
+        self.assertEqual(
+            float(zero.attrib["y"]), bas + 110 + rendu.HAUTEUR_TERRITOIRES,
+        )
 
     def test_les_frontieres_invalides_omettent_le_bandeau_des_territoires(self):
         cas = (
@@ -1074,7 +1125,7 @@ class ProfilParcoursTest(unittest.TestCase):
         elements = [
             element for element in root.iter()
             if element.tag.endswith("text")
-            and element.attrib.get("font-size") in ("40", "30")
+            and element.attrib.get("font-size") in ("40", "25")
         ]
         lignes = ["".join(element.itertext()) for element in elements]
         self.assertEqual(lignes, [
@@ -1084,7 +1135,7 @@ class ProfilParcoursTest(unittest.TestCase):
         ])
         self.assertEqual(
             [element.attrib["font-size"] for element in elements],
-            ["40", "40", "30"],
+            ["40", "40", "25"],
         )
         self.assertEqual(
             [float(element.attrib["y"]) for element in elements],
