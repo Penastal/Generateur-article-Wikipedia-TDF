@@ -113,9 +113,12 @@ class ProfilParcoursTest(unittest.TestCase):
             for texte in textes_par_contenu["100 m"]
         ))
         self.assertEqual(len(images), 2)
-        for image in images:
+        for image, nom in zip(images, ("depart", "arrivee")):
             href = image.attrib["{http://www.w3.org/1999/xlink}href"]
-            self.assertTrue(href.startswith("data:image/png;base64,"))
+            donnees = base64.b64encode(
+                (Path(__file__).resolve().parents[1] / "icones" / f"{nom}.png").read_bytes(),
+            ).decode("ascii")
+            self.assertEqual(href, f"data:image/png;base64,{donnees}")
             self.assertEqual(image.attrib["width"], str(rendu.LARGEUR_PICTO))
             self.assertEqual(image.attrib["height"], str(rendu.HAUTEUR_PICTO))
             self.assertEqual(rendu.ECHELLE_PICTO, 1.15)
@@ -328,9 +331,9 @@ class ProfilParcoursTest(unittest.TestCase):
             if element.tag.endswith("text") and element.attrib.get("font-size") == "40"
         ]
         self.assertEqual(lignes, [
-            "Marcq-en-Barœul",
+            "MARCQ-EN-BARŒUL",
             "Hippodrome Croisé-Laroche",
-            "Le Bourg-d'Oisans",
+            "LE BOURG-D'OISANS",
             "L'Alpe d'Huez",
         ])
         self.assertNotIn("…", "".join(lignes))
@@ -1013,8 +1016,16 @@ class ProfilParcoursTest(unittest.TestCase):
             "Éleu-dit-Leauwette",
         )
 
-    def test_un_nom_d_arrivee_long_conserve_la_commune_et_le_lieu(self):
+    def test_les_extremites_utilisent_le_nom_complet_de_la_feuille3(self):
         fiche = self._fiche()
+        fiche["longueur_officielle_km"] = 236
+        fiche["depart"] = {
+            "ville": "Paris",
+            "lieu_reel": {
+                "ville": "Pierrefitte-sur-Seine",
+                "page": "Pierrefitte-sur-Seine",
+            },
+        }
         fiche["arrivee"] = {
             "ville": "Lille",
             "lieu_reel": {
@@ -1022,16 +1033,39 @@ class ProfilParcoursTest(unittest.TestCase):
                 "page": "Marcq-en-Barœul",
             },
         }
-        nom = profil_module._nom_extremite(fiche, "arrivee", "Arrivée")
+        lieux = [
+            {
+                "km": 0,
+                "ville": "Pierrefitte-sur-Seine",
+                "nom_complet": "Pierrefitte-sur-Seine",
+                "carte": False,
+                "col_montagne": False,
+            },
+            {
+                "km": 236,
+                "ville": "Marcq-en-Barœul",
+                "nom_complet": "Marcq-en-Barœul - Hippodrome Croisé-Laroche",
+                "carte": False,
+                "col_montagne": False,
+            },
+        ]
+        profil = construire_profil(self._points(), [], lieux, fiche)
+        self.assertEqual(profil["marqueurs"][0]["nom"], "Pierrefitte-sur-Seine")
         self.assertEqual(
-            nom,
-            "Marcq-en-Barœul - l'Hippodrome Serge-Charles de Marcq-en-Barœul",
+            profil["marqueurs"][-1]["nom"],
+            "Marcq-en-Barœul - Hippodrome Croisé-Laroche",
         )
-        self.assertEqual(rendu._lignes_extremite(nom), [
-            "Marcq-en-Barœul",
-            "L'Hippodrome Serge-Charles de",
-            "Marcq-en-Barœul",
+        root = ET.fromstring(generer_svg(profil))
+        lignes = [
+            "".join(element.itertext()) for element in root.iter()
+            if element.tag.endswith("text") and element.attrib.get("font-size") == "40"
+        ]
+        self.assertEqual(lignes, [
+            "PIERREFITTE-SUR-SEINE",
+            "MARCQ-EN-BARŒUL",
+            "Hippodrome Croisé-Laroche",
         ])
+        self.assertNotIn("Serge-Charles", generer_svg(profil))
 
     def test_le_fichier_svg_est_genere_sans_geocodage_reseau(self):
         points = self._points(11)

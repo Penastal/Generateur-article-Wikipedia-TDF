@@ -178,9 +178,9 @@ def _lignes_extremite(nom: str) -> list[str]:
     if len(parties) == 1:
         return _lignes_nom(nom, 20, 2)
     lignes = []
-    for partie in parties:
+    for index, partie in enumerate(parties):
         lignes.extend(_lignes_nom(
-            partie, LARGEUR_EXTREMITE_COMPOSEE, 3, majuscules=False,
+            partie, LARGEUR_EXTREMITE_COMPOSEE, 3, majuscules=index == 0,
         ))
     if len(lignes) > 3:
         lignes = lignes[:3]

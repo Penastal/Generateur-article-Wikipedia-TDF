@@ -96,11 +96,38 @@ def _nom_extremite(fiche: dict, cle: str, defaut: str) -> str:
     compose = bool(re.search(r"\s+-\s+", nom))
     if compose:
         return nom
-    if len(nom) > 30 and page:
-        if _norm_txt(page) != _norm_txt(nom):
-            return f"{page} - {nom}"
-        return page
-    return nom
+    return page if len(nom) > 30 and page else nom
+
+
+def _nom_extremite_feuille3(lieux: list[dict], depart: bool,
+                            extremite: dict) -> str | None:
+    kms = sorted({
+        float(lieu["km"]) for lieu in lieux if lieu.get("km") is not None
+    })
+    if not kms:
+        return None
+    km_cible = kms[0] if depart else kms[-1]
+    if depart and abs(km_cible) > 0.01:
+        return None
+    reel = extremite.get("lieu_reel") or extremite
+    commune = str(reel.get("page") or reel.get("ville") or "").strip()
+    candidats = []
+    for lieu in lieux:
+        if lieu.get("km") is None or abs(float(lieu["km"]) - km_cible) > 0.001:
+            continue
+        nom = str(lieu.get("nom_complet") or "").strip()
+        if nom:
+            candidats.append((lieu, nom))
+    if commune:
+        commune_norm = _norm_txt(commune)
+        for lieu, nom in candidats:
+            if (
+                _norm_txt(str(lieu.get("ville") or "")) == commune_norm
+                or commune_norm in _norm_txt(nom)
+            ):
+                return nom
+        return None
+    return candidats[0][1] if len(candidats) == 1 else None
 
 
 def _km_frontiere(value) -> float | None:
@@ -174,9 +201,17 @@ def construire_profil(points: list[Point], waypoints: list[dict], lieux: list[di
         for lieu in lieux:
             lieu["km_gpx"] = None
 
+    nom_depart = (
+        _nom_extremite_feuille3(lieux, True, fiche.get("depart") or {})
+        or _nom_extremite(fiche, "depart", "Départ")
+    )
+    nom_arrivee = (
+        _nom_extremite_feuille3(lieux, False, fiche.get("arrivee") or {})
+        or _nom_extremite(fiche, "arrivee", "Arrivée")
+    )
     marqueurs = [
-        _marqueur(trace, 0, _nom_extremite(fiche, "depart", "Départ"), "depart"),
-        _marqueur(trace, trace.longueur, _nom_extremite(fiche, "arrivee", "Arrivée"), "arrivee"),
+        _marqueur(trace, 0, nom_depart, "depart"),
+        _marqueur(trace, trace.longueur, nom_arrivee, "arrivee"),
     ]
     non_positionnes = []
     lieux_principaux, methode_selection = _selectionner_lieux_principaux(lieux)
