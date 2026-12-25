@@ -326,16 +326,26 @@ class ProfilParcoursTest(unittest.TestCase):
         profil = construire_profil(self._points(), [], [], fiche)
         self.assertEqual(profil["marqueurs"][0]["nom"], nom_depart)
         root = ET.fromstring(generer_svg(profil))
-        lignes = [
-            "".join(element.itertext()) for element in root.iter()
-            if element.tag.endswith("text") and element.attrib.get("font-size") == "40"
+        elements = [
+            element for element in root.iter()
+            if element.tag.endswith("text")
+            and element.attrib.get("font-size") in ("40", "30")
         ]
+        lignes = ["".join(element.itertext()) for element in elements]
         self.assertEqual(lignes, [
             "MARCQ-EN-BARŒUL",
             "Hippodrome Croisé-Laroche",
             "LE BOURG-D'OISANS",
             "L'Alpe d'Huez",
         ])
+        self.assertEqual(
+            [element.attrib["font-size"] for element in elements],
+            ["40", "30", "40", "30"],
+        )
+        self.assertEqual(
+            rendu.TAILLE_SOUS_TEXTE_EXTREMITE,
+            rendu.TAILLE_NOM_EXTREMITE * 0.75,
+        )
         self.assertNotIn("…", "".join(lignes))
 
     def test_deux_localites_proches_utilisent_un_decroche_plein(self):
@@ -1056,15 +1066,21 @@ class ProfilParcoursTest(unittest.TestCase):
             "Marcq-en-Barœul - Hippodrome Croisé-Laroche",
         )
         root = ET.fromstring(generer_svg(profil))
-        lignes = [
-            "".join(element.itertext()) for element in root.iter()
-            if element.tag.endswith("text") and element.attrib.get("font-size") == "40"
+        elements = [
+            element for element in root.iter()
+            if element.tag.endswith("text")
+            and element.attrib.get("font-size") in ("40", "30")
         ]
+        lignes = ["".join(element.itertext()) for element in elements]
         self.assertEqual(lignes, [
             "PIERREFITTE-SUR-SEINE",
             "MARCQ-EN-BARŒUL",
             "Hippodrome Croisé-Laroche",
         ])
+        self.assertEqual(
+            [element.attrib["font-size"] for element in elements],
+            ["40", "40", "30"],
+        )
         self.assertNotIn("Serge-Charles", generer_svg(profil))
 
     def test_le_fichier_svg_est_genere_sans_geocodage_reseau(self):
