@@ -21,7 +21,8 @@ POLICE = "Univers Condensed, Roboto Condensed, Arial Narrow, Arial, Helvetica, s
 HAUTEUR_BANDEAU_KM = 42
 ECART_KM_BANDEAU = 40
 INTERLIGNE_KM = 18
-HAUTEUR_TERRITOIRES = 40
+HAUTEUR_TERRITOIRES = 32
+INTERLIGNE_TERRITOIRE = 14
 EPAISSEUR_FRONTIERE_TERRITOIRE = 2
 EPAISSEUR_LIAISON = 1.5
 MARGE_COLLISION_HORIZONTALE = 2
@@ -262,32 +263,29 @@ def _placements_territoires(segments: list[dict], x_km) -> tuple[list[dict], int
     return placements, len(niveaux)
 
 
-def _svg_territoires(placements: list[dict], nb_niveaux: int, bas: float,
+def _svg_territoires(placements: list[dict], bas: float,
                      hauteur_bandeau: float) -> list[str]:
     haut = bas + hauteur_bandeau
-    hauteur = HAUTEUR_TERRITOIRES * nb_niveaux
     svg = ['<g id="territoires-traverses">']
     for placement in placements:
         index = placement["index"]
         debut = placement["debut"]
+        niveau_haut = haut + placement["niveau"] * HAUTEUR_TERRITOIRES
         if index:
             svg.append(
                 f'<line class="frontiere-territoire" x1="{_coordonnees(debut)}" '
-                f'y1="{_coordonnees(haut)}" x2="{_coordonnees(debut)}" '
-                f'y2="{_coordonnees(haut + hauteur)}" '
+                f'y1="{_coordonnees(niveau_haut)}" x2="{_coordonnees(debut)}" '
+                f'y2="{_coordonnees(niveau_haut + HAUTEUR_TERRITOIRES)}" '
                 f'stroke="#777777" stroke-width="{EPAISSEUR_FRONTIERE_TERRITOIRE}"/>'
             )
         lignes = placement["lignes"]
-        y = (
-            haut + placement["niveau"] * HAUTEUR_TERRITOIRES
-            + (26 if len(lignes) == 1 else 16)
-        )
+        y = niveau_haut + (21 if len(lignes) == 1 else 14)
         for ligne in lignes:
             svg.append(_texte(
                 placement["x_texte"], y, ligne,
                 TAILLE_TERRITOIRE, fill="#777777",
             ))
-            y += 19
+            y += INTERLIGNE_TERRITOIRE
     svg.append('</g>')
     return svg
 
@@ -467,17 +465,15 @@ def generer_svg_tour(profil: dict) -> str:
     hauteur_bandeau = (
         HAUTEUR_BANDEAU_KM + max(0, nb_rangees - 2) * INTERLIGNE_KM
     )
-    surplus_bandeau = hauteur_bandeau - HAUTEUR_BANDEAU_KM
     placements_territoires, nb_niveaux_territoires = (
         _placements_territoires(territoires, x_km) if territoires else ([], 0)
     )
-    surplus_territoires = (
-        HAUTEUR_TERRITOIRES * max(0, nb_niveaux_territoires - 1)
-        if territoires else 0
-    )
-    hauteur = math.ceil(
-        bas + (135 if territoires else 130) + surplus_bandeau + surplus_territoires
-    )
+    hauteur_territoires = HAUTEUR_TERRITOIRES * nb_niveaux_territoires
+    if territoires:
+        y_bornes = bas + hauteur_bandeau + hauteur_territoires + 28
+    else:
+        y_bornes = bas + hauteur_bandeau + 63
+    hauteur = math.ceil(y_bornes + 25)
 
     indices = list(range(0, len(trace.points), max(1, len(trace.points) // 1200)))
     if indices[-1] != len(trace.points) - 1:
@@ -606,12 +602,7 @@ def generer_svg_tour(profil: dict) -> str:
             fill=JAUNE_TDF, poids=700, ancrage="middle",
         ))
     if territoires:
-        svg.extend(_svg_territoires(
-            placements_territoires, nb_niveaux_territoires, bas, hauteur_bandeau,
-        ))
-    y_bornes = (
-        bas + (110 if territoires else 105) + surplus_bandeau + surplus_territoires
-    )
+        svg.extend(_svg_territoires(placements_territoires, bas, hauteur_bandeau))
     svg.append(_texte(gauche, y_bornes, "0", TAILLE_BORNES_DISTANCE, poids=700))
     svg.append(_texte(
         droite, y_bornes, f"{fr(distance)} km", TAILLE_BORNES_DISTANCE,

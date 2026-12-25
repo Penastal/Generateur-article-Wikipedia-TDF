@@ -636,8 +636,11 @@ class ProfilParcoursTest(unittest.TestCase):
             texte for texte in root.iter()
             if texte.tag.endswith("text") and "".join(texte.itertext()) == "0"
         )
-        self.assertEqual(float(zero.attrib["y"]), bas + 110)
-        self.assertEqual(float(root.attrib["height"]), bas + 135)
+        bornes_attendues = bas + 42 + rendu.HAUTEUR_TERRITOIRES + 28
+        self.assertEqual(float(zero.attrib["y"]), bornes_attendues)
+        self.assertEqual(float(root.attrib["height"]), bornes_attendues + 25)
+        self.assertEqual(rendu.HAUTEUR_TERRITOIRES, 32)
+        self.assertEqual(rendu.INTERLIGNE_TERRITOIRE, 14)
 
     def test_un_territoire_long_reste_dans_sa_zone_avec_la_police_agrandie(self):
         fiche = self._fiche()
@@ -664,7 +667,8 @@ class ProfilParcoursTest(unittest.TestCase):
         ]
         self.assertEqual(len(textes), 2)
         self.assertEqual(
-            float(textes[1].attrib["y"]) - float(textes[0].attrib["y"]), 19,
+            float(textes[1].attrib["y"]) - float(textes[0].attrib["y"]),
+            rendu.INTERLIGNE_TERRITOIRE,
         )
         self.assertLessEqual(
             float(textes[-1].attrib["y"]), bas + 42 + rendu.HAUTEUR_TERRITOIRES,
@@ -708,24 +712,24 @@ class ProfilParcoursTest(unittest.TestCase):
         )
         self.assertEqual(
             [float(texte.attrib["y"]) for texte in textes],
-            [bas + 68, bas + 98, bas + 117, bas + 68],
+            [bas + 63, bas + 88, bas + 102, bas + 63],
         )
-        for frontiere in groupe.iter():
-            if frontiere.attrib.get("class") == "frontiere-territoire":
-                self.assertEqual(
-                    float(frontiere.attrib["y2"]),
-                    bas + 42 + 2 * rendu.HAUTEUR_TERRITOIRES,
-                )
-        self.assertEqual(
-            float(root.attrib["height"]), bas + 135 + rendu.HAUTEUR_TERRITOIRES,
-        )
+        frontieres = [
+            element for element in groupe.iter()
+            if element.attrib.get("class") == "frontiere-territoire"
+        ]
+        self.assertEqual(len(frontieres), 2)
+        attendus = [(bas + 74, bas + 106), (bas + 42, bas + 74)]
+        for frontiere, (y1, y2) in zip(frontieres, attendus):
+            self.assertEqual(float(frontiere.attrib["y1"]), y1)
+            self.assertEqual(float(frontiere.attrib["y2"]), y2)
+        bornes_attendues = bas + 42 + 2 * rendu.HAUTEUR_TERRITOIRES + 28
+        self.assertEqual(float(root.attrib["height"]), bornes_attendues + 25)
         zero = next(
             element for element in root.iter()
             if element.tag.endswith("text") and "".join(element.itertext()) == "0"
         )
-        self.assertEqual(
-            float(zero.attrib["y"]), bas + 110 + rendu.HAUTEUR_TERRITOIRES,
-        )
+        self.assertEqual(float(zero.attrib["y"]), bornes_attendues)
 
     def test_les_frontieres_invalides_omettent_le_bandeau_des_territoires(self):
         cas = (
